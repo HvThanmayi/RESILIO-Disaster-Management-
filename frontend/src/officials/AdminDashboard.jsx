@@ -108,7 +108,8 @@ export default function AdminDashboard() {
     });
 
     const unsubRevoked = subscribe('ACCESS_REVOKED', (payload) => {
-      if (user && String(user.id) === String(payload.target_user_id)) {
+      const targetId = payload?.target_user_id || payload?.data?.target_user_id;
+      if (user && String(user.id) === String(targetId)) {
         setIsRevoked(true);
       }
     });

@@ -67,7 +67,7 @@ export function useLiveSocket() {
 
           // Handle ACCESS_REVOKED kill-switch targeting current user
           if (payload.event === 'ACCESS_REVOKED') {
-            const targetId = payload.target_user_id;
+            const targetId = payload.target_user_id || payload.data?.target_user_id;
             if (user && String(user.id) === String(targetId)) {
               triggerRevocation('Your official session has been terminated because an Administrator revoked your access.');
             }

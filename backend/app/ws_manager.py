@@ -115,6 +115,7 @@ class ConnectionManager:
         payload = {
             "event": "ACCESS_REVOKED",
             "target_user_id": target_user_id,
+            "data": {"target_user_id": target_user_id},
         }
         await self.broadcast(payload)
 
