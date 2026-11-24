@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, require_role
 from app.database import get_db
+from datetime import datetime, timezone
 from app.models import (
     AuditLog,
     FloodZone,
@@ -25,6 +26,7 @@ from app.models import (
     ShelterStatus,
     SosStatus,
     SosTicket,
+    ThreatLevel,
     User,
     UserRole,
     UserStatus,
@@ -35,7 +37,9 @@ from app.schemas import (
     MapStateResponse,
     ShelterOut,
     SosTicketOut,
+    UserOut,
     UserRevokeResponse,
+    ZoneOverrideRequest,
 )
 from app.ws_manager import ws_manager
 
@@ -283,3 +287,97 @@ async def get_audit_logs(
     result = await db.execute(stmt)
     logs = result.scalars().all()
     return [AuditLogOut.model_validate(log) for log in logs]
+
+
+# ==============================================================================
+# 5. GET /admin/users (RBAC User & Official Directory)
+# ==============================================================================
+
+@router.get(
+    "/admin/users",
+    response_model=List[UserOut],
+    summary="List all officials and users for RBAC management (Admin only)",
+)
+async def list_users(
+    role: Optional[UserRole] = Query(None),
+    status_filter: Optional[UserStatus] = Query(None, alias="status"),
+    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """ADMIN only: Lists officials and users filtered by role or status."""
+    stmt = select(User).order_by(User.role.asc(), User.created_at.desc())
+    if role:
+        stmt = stmt.where(User.role == role)
+    if status_filter:
+        stmt = stmt.where(User.status == status_filter)
+
+    result = await db.execute(stmt)
+    users = result.scalars().all()
+    return [UserOut.model_validate(u) for u in users]
+
+
+# ==============================================================================
+# 6. PATCH /admin/zones/{id}/override (Manual Weather Threat Override)
+# ==============================================================================
+
+@router.patch(
+    "/admin/zones/{zone_id}/override",
+    response_model=FloodZoneOut,
+    summary="Admin manually overrides flood zone threat level & rainfall",
+)
+async def override_zone_threat(
+    zone_id: uuid.UUID,
+    payload: ZoneOverrideRequest,
+    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """ADMIN only: Manually escalates or de-escalates flood zone threat level and broadcasts event."""
+    stmt = select(FloodZone, ST_AsGeoJSON(FloodZone.geom).label("geojson_str")).where(FloodZone.id == zone_id)
+    result = await db.execute(stmt)
+    row = result.first()
+
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Flood zone not found",
+        )
+
+    zone: FloodZone = row[0]
+    geojson_dict = json.loads(row[1]) if row[1] else {}
+
+    old_threat = zone.threat_level
+    zone.threat_level = payload.threat_level
+    if payload.rainfall_mmh is not None:
+        zone.rainfall_mmh = payload.rainfall_mmh
+    zone.updated_at = datetime.now(timezone.utc)
+
+    # Log to immutable audit log
+    audit_entry = AuditLog(
+        id=uuid.uuid4(),
+        actor_id=current_admin.id,
+        actor_role=current_admin.role,
+        action="WEATHER_OVERRIDE",
+        target_id=f"ZONE:{zone.id}:{zone.name}:{old_threat.value}->{zone.threat_level.value}",
+    )
+    db.add(audit_entry)
+
+    await db.commit()
+    await db.refresh(zone)
+
+    # Broadcast live event
+    await ws_manager.broadcast_weather_alert({
+        "zone_id": str(zone.id),
+        "zone_name": zone.name,
+        "threat_level": zone.threat_level.value,
+        "rainfall_mmh": zone.rainfall_mmh,
+        "updated_at": zone.updated_at.isoformat(),
+    })
+
+    return FloodZoneOut(
+        id=zone.id,
+        name=zone.name,
+        threat_level=zone.threat_level,
+        rainfall_mmh=zone.rainfall_mmh,
+        updated_at=zone.updated_at,
+        geojson=geojson_dict,
+    )

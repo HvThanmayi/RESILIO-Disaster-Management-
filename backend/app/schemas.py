@@ -113,6 +113,11 @@ class SosSafeResponse(BaseModel):
 # MAP & WEATHER SCHEMAS
 # ==============================================================================
 
+class ZoneOverrideRequest(BaseModel):
+    threat_level: ThreatLevel
+    rainfall_mmh: Optional[float] = None
+
+
 class FloodZoneOut(BaseModel):
     id: uuid.UUID
     name: str
