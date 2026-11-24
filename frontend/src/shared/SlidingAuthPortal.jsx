@@ -1,0 +1,439 @@
+import React, { useState, useEffect } from 'react';
+import { useAuth } from './AuthContext';
+import FloodMap from './FloodMap';
+import { Shield, AlertTriangle, Phone, Mail, Lock, KeyRound, ArrowRight, CheckCircle2, Siren, UserCheck } from 'lucide-react';
+
+export default function SlidingAuthPortal() {
+  const { loginAsCitizen, loginAsOfficial, loginAsGuest, revocationAlert } = useAuth();
+
+  const [activeTab, setActiveTab] = useState('citizen'); // 'citizen' | 'officials'
+  const [mapState, setMapState] = useState({ flood_zones: [], shelters: [], active_sos: [] });
+
+  // Citizen OTP Flow States
+  const [citizenContact, setCitizenContact] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [devOtpHint, setDevOtpHint] = useState(null);
+  const [citizenLoading, setCitizenLoading] = useState(false);
+  const [citizenError, setCitizenError] = useState('');
+
+  // Officials Login Flow States
+  const [officialId, setOfficialId] = useState('');
+  const [officialPassword, setOfficialPassword] = useState('');
+  const [officialMfa, setOfficialMfa] = useState('');
+  const [officialLoading, setOfficialLoading] = useState(false);
+  const [officialError, setOfficialError] = useState('');
+
+  // Fetch initial background map state
+  useEffect(() => {
+    fetch('/api/v1/map/state')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setMapState(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  // 1. Citizen Send OTP Handler
+  const handleSendOtp = async (e) => {
+    e.preventDefault();
+    setCitizenError('');
+    if (!citizenContact.trim()) {
+      setCitizenError('Please enter a valid mobile number or email address.');
+      return;
+    }
+    setCitizenLoading(true);
+
+    try {
+      const res = await fetch('/api/v1/auth/citizen/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contact: citizenContact.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Failed to dispatch verification code');
+      }
+      setOtpSent(true);
+      if (data.dev_otp) {
+        setDevOtpHint(data.dev_otp);
+        setOtpCode(data.dev_otp); // Auto-fill in dev mode for zero friction
+      }
+    } catch (err) {
+      setCitizenError(err.message);
+    } finally {
+      setCitizenLoading(false);
+    }
+  };
+
+  // 2. Citizen Verify OTP Handler
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    setCitizenError('');
+    if (!otpCode.trim()) {
+      setCitizenError('Please enter the 6-digit verification code.');
+      return;
+    }
+    setCitizenLoading(true);
+
+    try {
+      const res = await fetch('/api/v1/auth/citizen/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contact: citizenContact.trim(),
+          otp_code: otpCode.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Verification failed. Incorrect code.');
+      }
+      loginAsCitizen(data.access_token, data.user);
+    } catch (err) {
+      setCitizenError(err.message);
+    } finally {
+      setCitizenLoading(false);
+    }
+  };
+
+  // 3. Officials Login Handler
+  const handleOfficialLogin = async (e) => {
+    e.preventDefault();
+    setOfficialError('');
+    if (!officialId.trim() || !officialPassword) {
+      setOfficialError('Please supply Badge ID and access password.');
+      return;
+    }
+    setOfficialLoading(true);
+
+    try {
+      const res = await fetch('/api/v1/auth/official/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          official_id: officialId.trim().toUpperCase(),
+          password: officialPassword,
+          mfa_code: officialMfa.trim() || '000000',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Authentication failed. Check credentials.');
+      }
+      loginAsOfficial(data.access_token, data.role, data.user);
+    } catch (err) {
+      setOfficialError(err.message);
+    } finally {
+      setOfficialLoading(false);
+    }
+  };
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-background">
+      {/* Full-bleed interactive background map */}
+      <div className="absolute inset-0 z-0">
+        <FloodMap
+          floodZones={mapState.flood_zones}
+          shelters={mapState.shelters}
+          sosTickets={mapState.active_sos}
+          interactive={true}
+        />
+        {/* Subtle overlay gradient to emphasize central frosted card */}
+        <div className="absolute inset-0 bg-slate-900/30 backdrop-blur-[2px] pointer-events-none" />
+      </div>
+
+      {/* Top Emergency Platform Header */}
+      <header className="absolute top-4 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
+        <div className="flex items-center gap-2 bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-xl shadow-lg border border-slate-200/80 pointer-events-auto">
+          <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-black text-lg">
+            R
+          </div>
+          <div>
+            <h1 className="text-sm font-black tracking-tight text-slate-900 leading-none">RESILIO</h1>
+            <p className="text-[10px] font-semibold text-blue-600 tracking-wider uppercase">Flash Flood Platform</p>
+          </div>
+        </div>
+
+        <div className="hidden sm:flex items-center gap-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full shadow-md text-xs font-medium text-slate-700 pointer-events-auto">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          Live PostGIS Telemetry Active
+        </div>
+      </header>
+
+      {/* Revocation Alert Banner if previously kicked by admin */}
+      {revocationAlert && (
+        <div className="absolute top-16 left-4 right-4 z-30 max-w-md mx-auto bg-red-600 text-white text-xs px-4 py-3 rounded-xl shadow-xl flex items-center gap-3 animate-bounce">
+          <AlertTriangle className="w-5 h-5 flex-shrink-0" />
+          <p className="font-semibold">{revocationAlert}</p>
+        </div>
+      )}
+
+      {/* Centered Frosted Glass Access Portal */}
+      <main className="relative z-10 flex items-center justify-center h-full px-4 py-8">
+        <div className="w-full max-w-md bg-white/90 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/60 p-6 sm:p-8 transition-all duration-300">
+          
+          {/* Animated Sliding Pill Toggle */}
+          <div className="relative p-1 bg-slate-200/70 rounded-2xl flex items-center mb-6">
+            <div
+              className={`absolute top-1 bottom-1 w-[calc(50%-4px)] bg-white rounded-xl shadow-md transition-all duration-300 ease-out ${
+                activeTab === 'citizen' ? 'left-1' : 'left-[calc(50%+2px)]'
+              }`}
+            />
+            <button
+              type="button"
+              onClick={() => setActiveTab('citizen')}
+              className={`relative z-10 w-1/2 py-2 text-xs sm:text-sm font-bold tracking-tight rounded-xl transition-colors duration-200 flex items-center justify-center gap-2 ${
+                activeTab === 'citizen' ? 'text-blue-600' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Siren className="w-4 h-4" />
+              Citizen Access
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('officials')}
+              className={`relative z-10 w-1/2 py-2 text-xs sm:text-sm font-bold tracking-tight rounded-xl transition-colors duration-200 flex items-center justify-center gap-2 ${
+                activeTab === 'officials' ? 'text-blue-600' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Shield className="w-4 h-4" />
+              Officials Login
+            </button>
+          </div>
+
+          {/* ================================================================ */}
+          {/* TAB 1: CITIZEN ACCESS & GUEST SOS */}
+          {/* ================================================================ */}
+          {activeTab === 'citizen' && (
+            <div className="space-y-4">
+              {/* Zero-Login Emergency Guest SOS Callout */}
+              <button
+                type="button"
+                onClick={loginAsGuest}
+                className="w-full group relative overflow-hidden bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white rounded-2xl p-4 shadow-lg shadow-red-500/25 transition-all duration-200 text-left border border-red-400/30"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
+                      <Siren className="w-5 h-5 text-white animate-pulse" />
+                    </div>
+                    <div>
+                      <h3 className="font-black text-sm text-white tracking-wide uppercase">Emergency Guest SOS</h3>
+                      <p className="text-[11px] text-white/90">Instant one-tap report without login</p>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-5 h-5 text-white/80 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </button>
+
+              <div className="relative flex py-2 items-center">
+                <div className="flex-grow border-t border-slate-300" />
+                <span className="flex-shrink mx-3 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  or sign in with OTP
+                </span>
+                <div className="flex-grow border-t border-slate-300" />
+              </div>
+
+              {citizenError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span>{citizenError}</span>
+                </div>
+              )}
+
+              {/* Step A: Request OTP Form */}
+              {!otpSent ? (
+                <form onSubmit={handleSendOtp} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Mobile Number or Email
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                        <Phone className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        value={citizenContact}
+                        onChange={(e) => setCitizenContact(e.target.value)}
+                        placeholder="+91 98765 43210 or user@example.com"
+                        className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-600 mt-1">
+                      Zero government IDs collected. Strict Mobile/Email OTP privacy.
+                    </p>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={citizenLoading}
+                    className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 text-white rounded-xl text-sm font-bold shadow-md shadow-blue-500/20 transition-all flex items-center justify-center gap-2"
+                  >
+                    {citizenLoading ? (
+                      <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Send Verification Code</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              ) : (
+                /* Step B: Verify OTP Form */
+                <form onSubmit={handleVerifyOtp} className="space-y-3">
+                  <div className="p-2.5 bg-blue-50/80 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-center justify-between">
+                    <div>
+                      <p className="font-semibold">Code sent to: {citizenContact}</p>
+                      {devOtpHint && (
+                        <p className="text-[11px] text-blue-700 font-mono mt-0.5">
+                          Dev Code: <strong>{devOtpHint}</strong>
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOtpSent(false)}
+                      className="text-blue-700 hover:text-blue-900 font-bold underline text-[11px]"
+                    >
+                      Change
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Enter 6-Digit Code
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                        <KeyRound className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value)}
+                        placeholder="123456"
+                        className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={citizenLoading}
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-60 text-white rounded-xl text-sm font-bold shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
+                  >
+                    {citizenLoading ? (
+                      <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Verify & Open Citizen Portal</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* ================================================================ */}
+          {/* TAB 2: OFFICIALS LOGIN (ADM-* vs RES-*) */}
+          {/* ================================================================ */}
+          {activeTab === 'officials' && (
+            <form onSubmit={handleOfficialLogin} className="space-y-3.5">
+              <div className="p-2.5 bg-slate-100 rounded-xl text-xs text-slate-700">
+                <p className="font-semibold text-slate-900">Restricted Emergency Personnel Only</p>
+                <p className="text-[11px] text-slate-700 mt-0.5">
+                  Admin (<span className="font-mono font-bold">ADM-*</span>) or Rescue Lead (<span className="font-mono font-bold">RES-*</span>)
+                </p>
+              </div>
+
+              {officialError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span>{officialError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Official Badge Identifier
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <UserCheck className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    value={officialId}
+                    onChange={(e) => setOfficialId(e.target.value)}
+                    placeholder="e.g. ADM-1001 or RES-2001"
+                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono uppercase text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Password
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="password"
+                    value={officialPassword}
+                    onChange={(e) => setOfficialPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  MFA Verification Code
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={officialMfa}
+                    onChange={(e) => setOfficialMfa(e.target.value)}
+                    placeholder="000000"
+                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-600 mt-1">Default test MFA code: 000000</p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={officialLoading}
+                className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 active:bg-slate-950 disabled:opacity-60 text-white rounded-xl text-sm font-bold shadow-lg transition-all flex items-center justify-center gap-2 mt-2"
+              >
+                {officialLoading ? (
+                  <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <>
+                    <Shield className="w-4 h-4" />
+                    <span>Authorize Command Console</span>
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+        </div>
+      </main>
+    </div>
+  );
+}
