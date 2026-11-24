@@ -21,13 +21,15 @@
 
 ## 🏗️ Repository Structure
 ```text
-resilio/
-├── RULEBOOK.md                  # Mandatory Git, Security & AI Rules
-├── README.md                    # Project Overview & Quickstart
-├── ARCHITECTURE_AND_PLAN.md     # Full System Blueprint & AI Context
+RESILIO-Disaster-Management-/
+├── .gitignore                   # Secret, dependency & upload exclusions
+├── docker-compose.yml           # PostgreSQL 16 + PostGIS local container
+├── README.md                    # Project overview & quickstart
+├── RULEBOOK.md                  # Security, RBAC & engineering guardrails
+├── ARCHITECTURE_AND_PLAN.md     # System blueprint & schema contracts
 ├── shared/
-│   └── api_contracts.md         # Locked REST & WebSocket Payloads
-├── database/                    # Module 1: PostgreSQL + PostGIS Schemas & Seeds
+│   └── api_contracts.md         # Locked REST & WebSocket payloads
+├── database/                    # Module 1: PostgreSQL + PostGIS schemas & seeds
 ├── backend/                     # Module 2: FastAPI, WebSockets, Auth & Weather Worker
 └── frontend/                    # React + Vite + Tailwind + Leaflet PWA
     └── src/
@@ -38,29 +40,57 @@ resilio/
 
 ---
 
-## 🚀 Local Setup Quickstart
+## 🚀 Quickstart Guide
 
-### 1. Database (PostgreSQL + PostGIS)
+### 1. Database (Docker Compose or Native PostGIS)
+Using Docker Compose:
+```bash
+docker compose up -d
+```
+Or using native PostgreSQL 16 + PostGIS:
 ```bash
 cd database
-psql -U postgres -f 01_init_postgis.sql
+psql -U postgres -d postgres -c "CREATE DATABASE resilio;"
+psql -U postgres -d resilio -f 01_init_postgis.sql
 psql -U postgres -d resilio -f 02_seed_zones_shelters.sql
+psql -U postgres -d resilio -f 03_spatial_queries.sql
 ```
 
-### 2. Backend (FastAPI)
+### 2. Backend (FastAPI + WebSockets)
 ```bash
 cd backend
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
 cp .env.example .env
+python -m venv venv
+# Windows: venv\Scripts\activate | Unix: source venv/bin/activate
+pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
+- Interactive API Docs: `http://localhost:8000/docs`
+- Live WebSocket Hub: `ws://localhost:8000/ws/live`
 
 ### 3. Frontend (React + Vite PWA)
 ```bash
 cd frontend
-npm install
 cp .env.example .env
+npm install
 npm run dev
 ```
+- Open `http://localhost:5173` in your browser.
+
+---
+
+## 🔑 Pre-Seeded Test Credentials
+
+- **Default Official Password:** `ResilioPass@2026`
+- **Default Official MFA Code:** `000000`
+- **Default Citizen OTP (Dev Mode):** `123456`
+
+| Account | Role | ID / Contact | Notes |
+| :--- | :--- | :--- | :--- |
+| **Admin 1** | `ADMIN` | `ADM-1001` | Full command center, dispatch & RBAC revocation |
+| **Admin 2** | `ADMIN` | `ADM-1002` | Command center operations |
+| **Rescue Lead 1** | `RESCUE_LEAD` | `RES-2001` | Field console (`EN_ROUTE` $\rightarrow$ `ON_SCENE` $\rightarrow$ `RESCUED`) |
+| **Rescue Lead 2** | `RESCUE_LEAD` | `RES-2002` | Field console operations |
+| **Rescue Lead 3** | `RESCUE_LEAD` | `RES-2003` | Field console operations |
+| **Citizen Demo** | `CITIZEN` | `+919876543210` | Citizen PWA with past distress signal history |
+| **Guest SOS** | `GUEST_SOS` | *One-Tap Button* | Zero-login single active SOS & nearest shelters |
