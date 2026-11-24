@@ -1,51 +1,33 @@
-# Python
+# Environment & Secrets (NEVER COMMIT)
+.env
+.env.*
+!.env.example
+
+# Python / FastAPI
+venv/
+.venv/
+env/
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
-.Python
-env/
-venv/
-ENV/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
+.pytest_cache/
 
-# Node / Frontend
+# Node / React / Vite
 node_modules/
 dist/
+dist-ssr/
+*.local
 .vite/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
-# Environment Secrets
-.env
-.env.local
+# Citizen Uploaded SOS Media (keep folder structure only)
+backend/uploads/*
+!backend/uploads/.gitkeep
+!backend/uploads/media/.gitkeep
 
-# Media uploads
-uploads/media/*
-!uploads/media/.gitkeep
-
-# IDEs
-.vscode/
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
 .idea/
 *.swp
-*.swo
-
-# OS
-Thumbs.db
-Desktop.ini
-.DS_Store
