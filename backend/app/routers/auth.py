@@ -4,7 +4,8 @@ import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from geoalchemy2.functions import ST_MakePoint, ST_SetSRID, ST_X, ST_Y
+from geoalchemy2 import WKTElement
+from geoalchemy2.functions import ST_X, ST_Y
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -152,7 +153,7 @@ async def verify_citizen_otp(
         )
 
     if payload.lat is not None and payload.lng is not None:
-        user.home_location = ST_SetSRID(ST_MakePoint(payload.lng, payload.lat), 4326)
+        user.home_location = WKTElement(f"POINT({payload.lng} {payload.lat})", srid=4326)
         user.subscribed_alerts = True if payload.subscribed_alerts is None else payload.subscribed_alerts
         home_lat = payload.lat
         home_lng = payload.lng

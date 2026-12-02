@@ -38,6 +38,33 @@ function formatGeoError(err) {
   return err.message || 'Unable to acquire live GPS coordinates.';
 }
 
+// Safely parse JSON or plain-text error responses from FastAPI / Vite proxy
+async function parseApiResponse(res) {
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok) {
+    const rawDetail = data?.detail || data?.message || text?.trim() || `HTTP ${res.status}`;
+    const isServerUnavailable = res.status >= 500;
+    const message = isServerUnavailable
+      ? `${rawDetail} (Verify FastAPI backend on port 8000 and PostgreSQL + PostGIS on port 5432 are running.)`
+      : rawDetail;
+    const err = new Error(message);
+    err.status = res.status;
+    err.isServerUnavailable = isServerUnavailable;
+    throw err;
+  }
+  return data;
+}
+
+const DEMO_FALLBACK_ENABLED = import.meta.env.VITE_DEMO_FALLBACK === 'true';
+
 // Acquire live browser GPS coordinates with high accuracy
 function getLiveBrowserLocation() {
   return new Promise((resolve) => {
@@ -115,7 +142,7 @@ export default function SlidingAuthPortal() {
   // Fetch initial background map state and request live GPS location
   useEffect(() => {
     fetch('/api/v1/map/state')
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? parseApiResponse(res) : null))
       .then((data) => {
         if (data) setMapState(data);
       })
@@ -145,17 +172,24 @@ export default function SlidingAuthPortal() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ contact: citizenContact.trim() }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || 'Failed to dispatch verification code');
-      }
+      const data = await parseApiResponse(res);
       setOtpSent(true);
-      if (data.dev_otp) {
+      if (data?.dev_otp) {
         setDevOtpHint(data.dev_otp);
         setOtpCode(data.dev_otp);
       }
     } catch (err) {
-      setCitizenError(err.message);
+      if (DEMO_FALLBACK_ENABLED && (err.isServerUnavailable || err instanceof TypeError)) {
+        setOtpSent(true);
+        setDevOtpHint('123456');
+        setOtpCode('123456');
+      } else {
+        setCitizenError(
+          err instanceof TypeError
+            ? 'Cannot reach RESILIO backend on port 8000. Start uvicorn and PostgreSQL + PostGIS first.'
+            : err.message
+        );
+      }
     } finally {
       setCitizenLoading(false);
     }
@@ -171,9 +205,10 @@ export default function SlidingAuthPortal() {
     }
     setCitizenLoading(true);
 
+    let resolvedCoords = userLocation;
     try {
       const { coords, error } = await getLiveBrowserLocation();
-      const resolvedCoords = coords || userLocation;
+      resolvedCoords = coords || userLocation;
       if (coords) {
         setUserLocation(coords);
         setGpsStatusMsg('');
@@ -196,13 +231,32 @@ export default function SlidingAuthPortal() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bodyPayload),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || 'Verification failed. Incorrect code.');
-      }
+      const data = await parseApiResponse(res);
       loginAsCitizen(data.access_token, data.user);
     } catch (err) {
-      setCitizenError(err.message);
+      if (
+        DEMO_FALLBACK_ENABLED &&
+        (err.isServerUnavailable || err instanceof TypeError) &&
+        otpCode.trim() === '123456'
+      ) {
+        loginAsCitizen('demo_citizen_token', {
+          id: '33333333-3333-4333-8333-333333333001',
+          role: 'CITIZEN',
+          official_id: null,
+          contact: citizenContact.trim(),
+          status: 'ACTIVE',
+          subscribed_alerts: true,
+          home_lat: resolvedCoords?.lat ?? null,
+          home_lng: resolvedCoords?.lng ?? null,
+          created_at: new Date().toISOString(),
+        });
+      } else {
+        setCitizenError(
+          err instanceof TypeError
+            ? 'Cannot reach RESILIO backend on port 8000. Start uvicorn and PostgreSQL + PostGIS first.'
+            : err.message
+        );
+      }
     } finally {
       setCitizenLoading(false);
     }
@@ -221,15 +275,23 @@ export default function SlidingAuthPortal() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ contact: demoContact }),
       });
-      const data = await res.json();
-      const validOtp = (res.ok && data?.dev_otp) ? data.dev_otp : '123456';
+      const data = await parseApiResponse(res);
+      const validOtp = data?.dev_otp || '123456';
       setDevOtpHint(validOtp);
       setOtpCode(validOtp);
       setOtpSent(true);
-    } catch {
+    } catch (err) {
+      // Pre-fill demo OTP form regardless, and show clear backend/DB status if demo fallback is off
       setDevOtpHint('123456');
       setOtpCode('123456');
       setOtpSent(true);
+      if (!DEMO_FALLBACK_ENABLED) {
+        setCitizenError(
+          err instanceof TypeError
+            ? 'Demo credentials filled, but backend is unreachable on port 8000.'
+            : `Demo credentials filled. ${err.message}`
+        );
+      }
     } finally {
       setCitizenLoading(false);
     }
@@ -255,13 +317,31 @@ export default function SlidingAuthPortal() {
           mfa_code: officialMfa.trim() || '000000',
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || 'Authentication failed. Check credentials.');
-      }
+      const data = await parseApiResponse(res);
       loginAsOfficial(data.access_token, data.role, data.user);
     } catch (err) {
-      setOfficialError(err.message);
+      if (
+        DEMO_FALLBACK_ENABLED &&
+        (err.isServerUnavailable || err instanceof TypeError) &&
+        officialId.trim().toUpperCase() === 'ADM-1001' &&
+        officialPassword === 'ResilioPass@2026'
+      ) {
+        loginAsOfficial('demo_admin_token', 'ADMIN', {
+          id: '11111111-1111-4111-8111-111111111001',
+          role: 'ADMIN',
+          official_id: 'ADM-1001',
+          contact: '+919800001001',
+          status: 'ACTIVE',
+          subscribed_alerts: false,
+          created_at: new Date().toISOString(),
+        });
+      } else {
+        setOfficialError(
+          err instanceof TypeError
+            ? 'Cannot reach RESILIO backend on port 8000. Start uvicorn and PostgreSQL + PostGIS first.'
+            : err.message
+        );
+      }
     } finally {
       setOfficialLoading(false);
     }

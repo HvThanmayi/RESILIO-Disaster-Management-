@@ -6,9 +6,11 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from jose import JWTError, jwt
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import __version__
 from app.config import settings
@@ -65,6 +67,43 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# ==============================================================================
+# GLOBAL JSON EXCEPTION HANDLERS (Never return plain-text 500)
+# ==============================================================================
+@app.exception_handler(SQLAlchemyError)
+async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
+    """Returns structured JSON 503/500 when database operations fail."""
+    logger.error("Database error on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Database service unavailable. Ensure PostgreSQL + PostGIS is running on port 5432 (e.g. 'docker compose up -d')."
+        },
+    )
+
+
+@app.exception_handler(OSError)
+async def os_connection_exception_handler(request: Request, exc: OSError):
+    """Handles connection refused / socket errors with structured JSON."""
+    logger.error("Network/OS error on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": f"Backend dependency connection failed: {exc}. Ensure PostgreSQL + PostGIS is running."
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Catches all unhandled exceptions and returns structured JSON instead of plain-text 500."""
+    logger.exception("Unhandled exception on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal server error: {str(exc)}"},
+    )
 
 
 # ==============================================================================
