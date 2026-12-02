@@ -6,7 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "RESILIO Flash Flood Resilience API"
+    PROJECT_NAME: str = "RESILIO Predictive Flash Flood & Alert API"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     API_V1_PREFIX: str = "/api/v1"
@@ -24,14 +24,11 @@ class Settings(BaseSettings):
     DEV_MFA_CODE: str = "000000"
     OTP_EXPIRY_MINUTES: int = 5
 
-    # OpenWeatherMap
+    # OpenWeatherMap & Predictive AI Worker
     OPENWEATHER_API_KEY: str = ""
     WEATHER_POLL_INTERVAL_SECONDS: int = 60
     ENABLE_WEATHER_WORKER: bool = True
-
-    # Media Upload Storage
-    MEDIA_UPLOAD_DIR: str = "uploads/media"
-    MAX_UPLOAD_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB
+    ALERT_BUFFER_METERS: float = 2000.0
 
     # CORS
     ALLOWED_ORIGINS: Union[str, List[str]] = [

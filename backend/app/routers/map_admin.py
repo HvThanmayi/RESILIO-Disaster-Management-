@@ -1,68 +1,130 @@
-"""Map state telemetry, nearest shelter lookup, and Admin RBAC user revocation router."""
+"""Map telemetry, nearest shelter lookup, one-click alert dispatch, and Admin directory router."""
 
 import json
+import logging
 import uuid
+from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from geoalchemy2 import Geography
 from geoalchemy2.functions import (
     ST_AsGeoJSON,
+    ST_Centroid,
     ST_Distance,
+    ST_DWithin,
     ST_MakePoint,
     ST_SetSRID,
     ST_X,
     ST_Y,
 )
-from sqlalchemy import cast, func, select
+from sqlalchemy import cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_role
+from app.auth import require_role
 from app.database import get_db
-from datetime import datetime, timezone
 from app.models import (
     AuditLog,
     FloodZone,
     Shelter,
     ShelterStatus,
-    SosStatus,
-    SosTicket,
-    ThreatLevel,
     User,
     UserRole,
     UserStatus,
+    ZoneAlertDispatch,
+    ZoneColor,
 )
 from app.schemas import (
     AuditLogOut,
     FloodZoneOut,
     MapStateResponse,
+    SendZoneAlertResponse,
     ShelterOut,
-    SosTicketOut,
     UserOut,
-    UserRevokeResponse,
+    ZoneAlertDispatchOut,
+    ZoneAlertDispatchRequest,
     ZoneOverrideRequest,
 )
 from app.ws_manager import ws_manager
 
+logger = logging.getLogger("resilio.map_admin")
+
 router = APIRouter(tags=["Map & Admin Operations"])
 
 
+def build_alert_message(
+    zone: FloodZone,
+    nearest_shelter: str,
+    custom_message: Optional[str] = None,
+) -> str:
+    """Builds standardized zone alert copy automatically from predicted zone_color."""
+    if custom_message and custom_message.strip():
+        return custom_message.strip()
+
+    if zone.zone_color == ZoneColor.RED:
+        return (
+            f"🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in {zone.name} "
+            f"within {zone.prediction_horizon_mins} mins. Move immediately to higher ground "
+            f"or nearest open shelter: {nearest_shelter}. Emergency Helpline: 1070 / 112."
+        )
+    if zone.zone_color == ZoneColor.ORANGE:
+        return (
+            f"⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in {zone.name}. "
+            f"Avoid low-lying roads and prepare to move to {nearest_shelter} if levels rise. "
+            f"Helpline: 1070."
+        )
+    if zone.zone_color == ZoneColor.YELLOW:
+        return (
+            f"🟡 WEATHER WATCH: Moderate-to-heavy rainfall forecast for {zone.name}. "
+            f"Stay indoors, monitor water levels, and check RESILIO for live shelter status."
+        )
+    return (
+        f"🟢 WEATHER ADVISORY: Normal hydrological conditions reported in {zone.name}. "
+        f"Continue monitoring RESILIO for live forecast updates."
+    )
+
+
+def dispatch_sms_and_email_notifications(
+    recipients: List[User],
+    zone: FloodZone,
+    message: str,
+) -> List[str]:
+    """
+    Simulates/dispatches SMS and Email notifications to targeted OTP-verified citizens.
+    Returns list of notified contact identifiers.
+    """
+    notified: List[str] = []
+    for citizen in recipients:
+        channel = "EMAIL" if "@" in citizen.contact else "SMS"
+        logger.info(
+            "[%s ALERT DISPATCH] To=%s | Zone=%s (%s) | Msg=%s",
+            channel,
+            citizen.contact,
+            zone.name,
+            zone.zone_color.value,
+            message,
+        )
+        notified.append(citizen.contact)
+    return notified
+
+
 # ==============================================================================
-# 1. GET /map/state (Combined Emergency Situation Telemetry)
+# 1. GET /map/state (Combined AI Flood Predictions, Shelters & Recent Alerts)
 # ==============================================================================
 
 @router.get(
     "/map/state",
     response_model=MapStateResponse,
-    summary="Get active flood zones, shelters, and live SOS pins for Leaflet map",
+    summary="Get flood zones with AI predictions, shelters, and recent alert dispatches",
 )
 async def get_map_state(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Returns full geospatial layer data for the full-bleed Leaflet interactive map:
-      1. Flood hazard polygons with current rainfall telemetry and GeoJSON coordinates.
-      2. Shelters with remaining capacity and status.
-      3. Active distress pins (status != RESOLVED).
+    Returns full geospatial layer data for the Leaflet interactive map:
+      1. Flood hazard polygons with AI predictions (`zone_color`, `predicted_rainfall_mmh`, `flood_probability`).
+      2. Evacuation shelters with capacity telemetry.
+      3. Recent zone alert dispatches (`recent_alerts`).
     """
     # 1. Flood Zones Query
     fz_stmt = select(
@@ -71,15 +133,22 @@ async def get_map_state(
     )
     fz_res = await db.execute(fz_stmt)
     flood_zones_out: List[FloodZoneOut] = []
+    zone_names: dict = {}
+
     for row in fz_res.all():
         zone: FloodZone = row[0]
         geojson_dict = json.loads(row[1]) if row[1] else {}
+        zone_names[zone.id] = zone.name
         flood_zones_out.append(
             FloodZoneOut(
                 id=zone.id,
                 name=zone.name,
-                threat_level=zone.threat_level,
+                zone_color=zone.zone_color,
                 rainfall_mmh=zone.rainfall_mmh,
+                predicted_rainfall_mmh=zone.predicted_rainfall_mmh,
+                flood_probability=zone.flood_probability,
+                prediction_horizon_mins=zone.prediction_horizon_mins,
+                alert_sent_at=zone.alert_sent_at,
                 updated_at=zone.updated_at,
                 geojson=geojson_dict,
             )
@@ -109,48 +178,42 @@ async def get_map_state(
             )
         )
 
-    # 3. Active SOS Tickets Query
-    sos_stmt = select(
-        SosTicket,
-        ST_X(SosTicket.location).label("lng"),
-        ST_Y(SosTicket.location).label("lat"),
-    ).where(SosTicket.status != SosStatus.RESOLVED)
-    sos_res = await db.execute(sos_stmt)
-    active_sos_out: List[SosTicketOut] = []
-    for row in sos_res.all():
-        t: SosTicket = row[0]
-        active_sos_out.append(
-            SosTicketOut(
-                id=t.id,
-                citizen_id=t.citizen_id,
-                session_token=t.session_token,
-                lat=float(row[2]),
-                lng=float(row[1]),
-                gps_source=t.gps_source,
-                media_url=t.media_url,
-                note=t.note,
-                status=t.status,
-                assigned_rescue_id=t.assigned_rescue_id,
-                created_at=t.created_at,
-                updated_at=t.updated_at,
-            )
+    # 3. Recent Zone Alert Dispatches
+    alert_stmt = (
+        select(ZoneAlertDispatch)
+        .order_by(ZoneAlertDispatch.dispatched_at.desc())
+        .limit(15)
+    )
+    alert_res = await db.execute(alert_stmt)
+    recent_alerts_out: List[ZoneAlertDispatchOut] = [
+        ZoneAlertDispatchOut(
+            id=a.id,
+            zone_id=a.zone_id,
+            zone_name=zone_names.get(a.zone_id),
+            zone_color=a.zone_color,
+            message_template=a.message_template,
+            recipients_count=a.recipients_count,
+            triggered_by=a.triggered_by,
+            dispatched_at=a.dispatched_at,
         )
+        for a in alert_res.scalars().all()
+    ]
 
     return MapStateResponse(
         flood_zones=flood_zones_out,
         shelters=shelters_out,
-        active_sos=active_sos_out,
+        recent_alerts=recent_alerts_out,
     )
 
 
 # ==============================================================================
-# 2. GET /shelters/nearest (Spatial Proximity Nearest-3 Shelter Query)
+# 2. GET /shelters/nearest (Spatial Proximity Nearest-N Shelter Query)
 # ==============================================================================
 
 @router.get(
     "/shelters/nearest",
     response_model=List[ShelterOut],
-    summary="Find nearest OPEN shelters with capacity using PostGIS KNN & Geodesic Distance",
+    summary="Find nearest OPEN shelters with capacity using PostGIS Geodesic Distance",
 )
 async def get_nearest_shelters(
     lat: float = Query(..., ge=-90.0, le=90.0),
@@ -164,10 +227,9 @@ async def get_nearest_shelters(
     """
     user_point = ST_SetSRID(ST_MakePoint(lng, lat), 4326)
 
-    # PostGIS distance calculation on casted geography for metric distance
-    geog_distance = func.ST_Distance(
-        cast(Shelter.location, func.geography),
-        cast(user_point, func.geography),
+    geog_distance = ST_Distance(
+        cast(Shelter.location, Geography),
+        cast(user_point, Geography),
     )
 
     stmt = (
@@ -208,68 +270,260 @@ async def get_nearest_shelters(
 
 
 # ==============================================================================
-# 3. PATCH /admin/users/{id}/revoke (RBAC Revocation Kill-Switch)
+# 3. POST /admin/zones/{zone_id}/send-alert (One-Click Spatial Alert Dispatch)
 # ==============================================================================
 
-@router.patch(
-    "/admin/users/{target_user_id}/revoke",
-    response_model=UserRevokeResponse,
-    summary="Admin revokes official/citizen access, emits kill-switch event, and logs audit",
+@router.post(
+    "/admin/zones/{zone_id}/send-alert",
+    response_model=SendZoneAlertResponse,
+    summary="Admin triggers one-click predictive flood alert to nearby subscribed citizens",
 )
-async def revoke_user_access(
-    target_user_id: uuid.UUID,
+async def send_zone_alert(
+    zone_id: uuid.UUID,
+    payload: Optional[ZoneAlertDispatchRequest] = Body(default=None),
     current_admin: User = Depends(require_role(UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
     """
     ADMIN only:
-      1. Sets user status = 'REVOKED' in PostgreSQL.
-      2. Appends immutable event to audit_logs.
-      3. Dispatches live ACCESS_REVOKED WebSocket broadcast that triggers
-         instant lock banner on the target official's screen and terminates their socket.
+      1. Builds distinct automated alert copy based on `zone_color` (RED/ORANGE/YELLOW/GREEN)
+         and nearest open shelter to the zone centroid.
+      2. Queries OTP-registered citizens via `ST_DWithin` on `users.home_location` within
+         `buffer_meters` (default 2000m) where `subscribed_alerts = True`.
+      3. Dispatches SMS/Email notifications, inserts records in `zone_alert_dispatches`
+         and `audit_logs`, updates `flood_zones.alert_sent_at`, and broadcasts
+         `ZONE_ALERT_DISPATCHED` via WebSocket.
     """
-    stmt = select(User).where(User.id == target_user_id)
-    result = await db.execute(stmt)
-    target_user = result.scalar_one_or_none()
+    buffer_meters = payload.buffer_meters if payload else 2000.0
+    custom_message = payload.custom_message if payload else None
 
-    if not target_user:
+    centroid = ST_Centroid(FloodZone.geom)
+    zone_stmt = select(
+        FloodZone,
+        ST_X(centroid).label("centroid_lng"),
+        ST_Y(centroid).label("centroid_lat"),
+    ).where(FloodZone.id == zone_id)
+    zone_row = (await db.execute(zone_stmt)).first()
+
+    if not zone_row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Target user not found",
+            detail="Flood zone not found",
         )
 
-    if target_user.id == current_admin.id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Administrative safety violation: You cannot revoke your own account",
+    zone: FloodZone = zone_row[0]
+    centroid_point = ST_SetSRID(ST_MakePoint(float(zone_row[1]), float(zone_row[2])), 4326)
+
+    # Locate nearest OPEN shelter with capacity to include in evacuation messaging
+    shelter_dist = ST_Distance(cast(Shelter.location, Geography), cast(centroid_point, Geography))
+    shelter_stmt = (
+        select(Shelter.name)
+        .where(
+            Shelter.status == ShelterStatus.OPEN,
+            (Shelter.capacity_total - Shelter.capacity_used) > 0,
         )
+        .order_by(shelter_dist.asc())
+        .limit(1)
+    )
+    nearest_shelter_name = (await db.execute(shelter_stmt)).scalar_one_or_none()
+    if not nearest_shelter_name:
+        nearest_shelter_name = "Nearest Designated Relief Center"
 
-    target_user.status = UserStatus.REVOKED
+    message = build_alert_message(zone, nearest_shelter_name, custom_message)
 
-    # Write to immutable audit log
+    # Spatial query targeting subscribed active citizens within buffer_meters using ST_DWithin
+    citizens_stmt = select(User).where(
+        User.role == UserRole.CITIZEN,
+        User.status == UserStatus.ACTIVE,
+        User.subscribed_alerts.is_(True),
+        User.home_location.is_not(None),
+        ST_DWithin(
+            cast(User.home_location, Geography),
+            cast(zone.geom, Geography),
+            buffer_meters,
+        ),
+    )
+    target_citizens = list((await db.execute(citizens_stmt)).scalars().all())
+    notified_contacts = dispatch_sms_and_email_notifications(target_citizens, zone, message)
+
+    now = datetime.now(timezone.utc)
+    dispatch_record = ZoneAlertDispatch(
+        id=uuid.uuid4(),
+        zone_id=zone.id,
+        zone_color=zone.zone_color,
+        message_template=message,
+        recipients_count=len(target_citizens),
+        triggered_by=current_admin.id,
+        dispatched_at=now,
+    )
+    db.add(dispatch_record)
+
+    zone.alert_sent_at = now
+
     audit_entry = AuditLog(
         id=uuid.uuid4(),
         actor_id=current_admin.id,
         actor_role=current_admin.role,
-        action="USER_REVOKED",
-        target_id=f"USER:{target_user.id}:{target_user.role.value}:{target_user.official_id or target_user.contact}",
+        action="ZONE_ALERT_DISPATCHED",
+        target_id=f"ZONE:{zone.id}:{zone.zone_color.value}:RECIPIENTS={len(target_citizens)}",
     )
     db.add(audit_entry)
 
     await db.commit()
+    await db.refresh(dispatch_record)
 
-    # Trigger live WebSocket kill-switch event
-    await ws_manager.broadcast_access_revoked(str(target_user.id))
+    dispatch_out = ZoneAlertDispatchOut(
+        id=dispatch_record.id,
+        zone_id=dispatch_record.zone_id,
+        zone_name=zone.name,
+        zone_color=dispatch_record.zone_color,
+        message_template=dispatch_record.message_template,
+        recipients_count=dispatch_record.recipients_count,
+        triggered_by=dispatch_record.triggered_by,
+        dispatched_at=dispatch_record.dispatched_at,
+    )
 
-    return UserRevokeResponse(
-        message=f"Access for user {target_user.contact} ({target_user.official_id or 'CITIZEN'}) successfully REVOKED",
-        target_user_id=target_user.id,
-        status=target_user.status,
+    await ws_manager.broadcast_zone_alert_dispatched({
+        "id": str(dispatch_record.id),
+        "zone_id": str(zone.id),
+        "zone_name": zone.name,
+        "zone_color": dispatch_record.zone_color.value,
+        "message_template": dispatch_record.message_template,
+        "recipients_count": dispatch_record.recipients_count,
+        "nearest_shelter": nearest_shelter_name,
+        "target_citizen_ids": [str(c.id) for c in target_citizens],
+        "dispatched_at": dispatch_record.dispatched_at.isoformat(),
+    })
+
+    return SendZoneAlertResponse(
+        dispatch=dispatch_out,
+        nearest_shelter=nearest_shelter_name,
+        notified_contacts=notified_contacts,
     )
 
 
 # ==============================================================================
-# 4. GET /admin/audit-logs (Immutable Compliance Log Retrieval)
+# 4. PATCH /admin/zones/{zone_id}/override (Manual Weather Prediction Override)
+# ==============================================================================
+
+@router.patch(
+    "/admin/zones/{zone_id}/override",
+    response_model=FloodZoneOut,
+    summary="Admin manually overrides flood zone predicted color & rainfall telemetry",
+)
+async def override_zone_threat(
+    zone_id: uuid.UUID,
+    payload: ZoneOverrideRequest,
+    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """ADMIN only: Manually updates zone_color/prediction values and broadcasts WEATHER_PREDICTION_UPDATED."""
+    stmt = select(FloodZone, ST_AsGeoJSON(FloodZone.geom).label("geojson_str")).where(FloodZone.id == zone_id)
+    result = await db.execute(stmt)
+    row = result.first()
+
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Flood zone not found",
+        )
+
+    zone: FloodZone = row[0]
+    geojson_dict = json.loads(row[1]) if row[1] else {}
+
+    old_color = zone.zone_color
+    zone.zone_color = payload.zone_color
+    if payload.predicted_rainfall_mmh is not None:
+        zone.predicted_rainfall_mmh = payload.predicted_rainfall_mmh
+    if payload.flood_probability is not None:
+        zone.flood_probability = payload.flood_probability
+    if payload.prediction_horizon_mins is not None:
+        zone.prediction_horizon_mins = payload.prediction_horizon_mins
+    zone.updated_at = datetime.now(timezone.utc)
+
+    audit_entry = AuditLog(
+        id=uuid.uuid4(),
+        actor_id=current_admin.id,
+        actor_role=current_admin.role,
+        action="WEATHER_OVERRIDE",
+        target_id=f"ZONE:{zone.id}:{zone.name}:{old_color.value}->{zone.zone_color.value}",
+    )
+    db.add(audit_entry)
+
+    await db.commit()
+    await db.refresh(zone)
+
+    await ws_manager.broadcast_weather_prediction({
+        "zone_id": str(zone.id),
+        "zone_name": zone.name,
+        "zone_color": zone.zone_color.value,
+        "rainfall_mmh": zone.rainfall_mmh,
+        "predicted_rainfall_mmh": zone.predicted_rainfall_mmh,
+        "flood_probability": zone.flood_probability,
+        "prediction_horizon_mins": zone.prediction_horizon_mins,
+        "updated_at": zone.updated_at.isoformat(),
+    })
+
+    return FloodZoneOut(
+        id=zone.id,
+        name=zone.name,
+        zone_color=zone.zone_color,
+        rainfall_mmh=zone.rainfall_mmh,
+        predicted_rainfall_mmh=zone.predicted_rainfall_mmh,
+        flood_probability=zone.flood_probability,
+        prediction_horizon_mins=zone.prediction_horizon_mins,
+        alert_sent_at=zone.alert_sent_at,
+        updated_at=zone.updated_at,
+        geojson=geojson_dict,
+    )
+
+
+# ==============================================================================
+# 5. GET /admin/users (Admin & Citizen Directory)
+# ==============================================================================
+
+@router.get(
+    "/admin/users",
+    response_model=List[UserOut],
+    summary="List registered admins and citizens (Admin only)",
+)
+async def list_users(
+    role: Optional[UserRole] = Query(None),
+    status_filter: Optional[UserStatus] = Query(None, alias="status"),
+    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """ADMIN only: Lists users filtered by role or status."""
+    stmt = select(
+        User,
+        ST_Y(User.home_location).label("home_lat"),
+        ST_X(User.home_location).label("home_lng"),
+    ).order_by(User.role.asc(), User.created_at.desc())
+
+    if role:
+        stmt = stmt.where(User.role == role)
+    if status_filter:
+        stmt = stmt.where(User.status == status_filter)
+
+    rows = (await db.execute(stmt)).all()
+    return [
+        UserOut(
+            id=row[0].id,
+            role=row[0].role,
+            official_id=row[0].official_id,
+            contact=row[0].contact,
+            status=row[0].status,
+            subscribed_alerts=row[0].subscribed_alerts,
+            home_lat=float(row[1]) if row[1] is not None else None,
+            home_lng=float(row[2]) if row[2] is not None else None,
+            created_at=row[0].created_at,
+        )
+        for row in rows
+    ]
+
+
+# ==============================================================================
+# 6. GET /admin/audit-logs (Immutable Compliance Log Retrieval)
 # ==============================================================================
 
 @router.get(
@@ -287,97 +541,3 @@ async def get_audit_logs(
     result = await db.execute(stmt)
     logs = result.scalars().all()
     return [AuditLogOut.model_validate(log) for log in logs]
-
-
-# ==============================================================================
-# 5. GET /admin/users (RBAC User & Official Directory)
-# ==============================================================================
-
-@router.get(
-    "/admin/users",
-    response_model=List[UserOut],
-    summary="List all officials and users for RBAC management (Admin only)",
-)
-async def list_users(
-    role: Optional[UserRole] = Query(None),
-    status_filter: Optional[UserStatus] = Query(None, alias="status"),
-    current_admin: User = Depends(require_role(UserRole.ADMIN)),
-    db: AsyncSession = Depends(get_db),
-):
-    """ADMIN only: Lists officials and users filtered by role or status."""
-    stmt = select(User).order_by(User.role.asc(), User.created_at.desc())
-    if role:
-        stmt = stmt.where(User.role == role)
-    if status_filter:
-        stmt = stmt.where(User.status == status_filter)
-
-    result = await db.execute(stmt)
-    users = result.scalars().all()
-    return [UserOut.model_validate(u) for u in users]
-
-
-# ==============================================================================
-# 6. PATCH /admin/zones/{id}/override (Manual Weather Threat Override)
-# ==============================================================================
-
-@router.patch(
-    "/admin/zones/{zone_id}/override",
-    response_model=FloodZoneOut,
-    summary="Admin manually overrides flood zone threat level & rainfall",
-)
-async def override_zone_threat(
-    zone_id: uuid.UUID,
-    payload: ZoneOverrideRequest,
-    current_admin: User = Depends(require_role(UserRole.ADMIN)),
-    db: AsyncSession = Depends(get_db),
-):
-    """ADMIN only: Manually escalates or de-escalates flood zone threat level and broadcasts event."""
-    stmt = select(FloodZone, ST_AsGeoJSON(FloodZone.geom).label("geojson_str")).where(FloodZone.id == zone_id)
-    result = await db.execute(stmt)
-    row = result.first()
-
-    if not row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Flood zone not found",
-        )
-
-    zone: FloodZone = row[0]
-    geojson_dict = json.loads(row[1]) if row[1] else {}
-
-    old_threat = zone.threat_level
-    zone.threat_level = payload.threat_level
-    if payload.rainfall_mmh is not None:
-        zone.rainfall_mmh = payload.rainfall_mmh
-    zone.updated_at = datetime.now(timezone.utc)
-
-    # Log to immutable audit log
-    audit_entry = AuditLog(
-        id=uuid.uuid4(),
-        actor_id=current_admin.id,
-        actor_role=current_admin.role,
-        action="WEATHER_OVERRIDE",
-        target_id=f"ZONE:{zone.id}:{zone.name}:{old_threat.value}->{zone.threat_level.value}",
-    )
-    db.add(audit_entry)
-
-    await db.commit()
-    await db.refresh(zone)
-
-    # Broadcast live event
-    await ws_manager.broadcast_weather_alert({
-        "zone_id": str(zone.id),
-        "zone_name": zone.name,
-        "threat_level": zone.threat_level.value,
-        "rainfall_mmh": zone.rainfall_mmh,
-        "updated_at": zone.updated_at.isoformat(),
-    })
-
-    return FloodZoneOut(
-        id=zone.id,
-        name=zone.name,
-        threat_level=zone.threat_level,
-        rainfall_mmh=zone.rainfall_mmh,
-        updated_at=zone.updated_at,
-        geojson=geojson_dict,
-    )

@@ -1,21 +1,19 @@
-"""FastAPI application entrypoint, WebSocket live stream endpoint, and background worker lifecycle."""
+"""FastAPI application entrypoint, WebSocket live stream endpoint, and predictive weather worker lifecycle."""
 
 import asyncio
 import json
 import logging
-import os
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from jose import JWTError, jwt
 
 from app import __version__
 from app.config import settings
-from app.routers import auth, map_admin, sos
+from app.routers import auth, map_admin
+from app.weather_ai import flood_predictor
 from app.weather_worker import run_weather_polling_worker
 from app.ws_manager import ws_manager
 
@@ -28,11 +26,11 @@ logger = logging.getLogger("resilio.main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Manages application lifecycle: directory provisioning and weather worker background task."""
-    logger.info("Initializing RESILIO backend services...")
-    os.makedirs(settings.MEDIA_UPLOAD_DIR, exist_ok=True)
+    """Manages application lifecycle: AI model initialization and weather polling worker."""
+    logger.info("Initializing RESILIO Predictive Flood Resilience backend...")
+    flood_predictor.ensure_trained()
 
-    # Launch background meteorological polling worker
+    # Launch background meteorological prediction worker
     weather_task = asyncio.create_task(run_weather_polling_worker())
 
     yield
@@ -49,8 +47,8 @@ app = FastAPI(
     title=settings.PROJECT_NAME,
     version=__version__,
     description=(
-        "RESILIO: Integrated Flash Flood Resilience & Emergency Response Platform API. "
-        "Real-time PostGIS geofencing, single-active SOS lifecycle, and WebSocket command-and-control."
+        "RESILIO: Integrated Flash Flood Prediction & Spatial Alert Platform API. "
+        "Scikit-learn flood risk engine, PostGIS geofencing, and real-time WebSocket alerts."
     ),
     lifespan=lifespan,
     docs_url="/docs",
@@ -68,24 +66,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ==============================================================================
-# STATIC MEDIA UPLOAD MOUNT
-# ==============================================================================
-if not os.path.exists("uploads"):
-    os.makedirs("uploads", exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
-
 
 # ==============================================================================
 # ROUTER INCLUSIONS (/api/v1)
 # ==============================================================================
 app.include_router(auth.router, prefix=settings.API_V1_PREFIX)
-app.include_router(sos.router, prefix=settings.API_V1_PREFIX)
 app.include_router(map_admin.router, prefix=settings.API_V1_PREFIX)
 
 
 # ==============================================================================
-# LIVE WEBSOCKET COMMAND & CONTROL HUB (/ws/live)
+# LIVE WEBSOCKET ALERT HUB (/ws/live)
 # ==============================================================================
 @app.websocket("/ws/live")
 async def websocket_live_endpoint(
@@ -95,16 +85,12 @@ async def websocket_live_endpoint(
     """
     Bi-directional real-time WebSocket connection endpoint.
     Broadcasts:
-      - SOS_CREATED: New geolocated citizen emergency pin dropped.
-      - SOS_UPDATED: Rescue team assigned or status progressed.
-      - SOS_RESOLVED: Citizen marked safe or rescue completed.
-      - WEATHER_ALERT_UPDATED: Flood zone threat level escalated/de-escalated.
-      - ACCESS_REVOKED: Admin kill-switch triggered on an official account.
+      - WEATHER_PREDICTION_UPDATED: AI engine escalates/updates flood zone risk predictions.
+      - ZONE_ALERT_DISPATCHED: Admin dispatches RED/ORANGE/YELLOW alerts to nearby citizens.
     Supports ping/pong heartbeats.
     """
     user_id: Optional[str] = None
 
-    # Authenticate token if supplied in query parameters
     if token:
         try:
             payload = jwt.decode(
@@ -118,17 +104,15 @@ async def websocket_live_endpoint(
 
     await ws_manager.connect(websocket, user_id=user_id)
 
-    # Initial Welcome & Sync Packet
     await ws_manager.send_json(websocket, {
         "event": "CONNECTED",
-        "message": "Connected to RESILIO live emergency operations stream",
+        "message": "Connected to RESILIO live predictive flood alert stream",
         "user_id": user_id,
     })
 
     try:
         while True:
             raw_text = await websocket.receive_text()
-            # Handle client ping heartbeat
             if raw_text == "ping":
                 await websocket.send_text("pong")
                 continue
@@ -143,7 +127,7 @@ async def websocket_live_endpoint(
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket, user_id=user_id)
     except Exception as exc:
-        logger.warning(f"Unexpected WebSocket error: {exc}")
+        logger.warning("Unexpected WebSocket error: %s", exc)
         ws_manager.disconnect(websocket, user_id=user_id)
 
 
@@ -164,7 +148,7 @@ async def health_check():
 
 @app.get("/", tags=["Root"])
 async def root():
-    """Root redirect and API metadata."""
+    """Root API metadata."""
     return {
         "name": settings.PROJECT_NAME,
         "version": __version__,
