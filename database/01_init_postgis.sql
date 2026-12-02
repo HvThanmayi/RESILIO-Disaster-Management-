@@ -5,15 +5,14 @@
 -- ============================================================================
 -- Description:
 --   Initializes PostGIS extensions, domain ENUM types, core relational &
---   geospatial tables (SRID 4326), spatial GIST indexes, partial anti-spam
---   indexes, timestamp triggers, and audit log immutability security rules.
+--   geospatial tables (SRID 4326), spatial GIST indexes, timestamp triggers,
+--   and audit log immutability security rules.
 --
 -- Security & Governance Compliance:
---   1. Zero Government ID collection (Strictly Mobile/Email OTP or Ephemeral Tokens).
---   2. Strict RBAC: ADMIN, RESCUE_LEAD, CITIZEN (No intermediate roles).
+--   1. Zero Government ID collection (Strictly Mobile/Email + OTP).
+--   2. Strict RBAC: ADMIN and CITIZEN only (No RESCUE_LEAD or Dispatcher roles).
 --   3. All spatial geometries use WGS 84 (EPSG:4326).
---   4. Single-active-ticket anti-spam enforced at database index level.
---   5. Append-only tamper-evident audit logging.
+--   4. Append-only tamper-evident audit logging.
 -- ============================================================================
 
 BEGIN;
@@ -31,27 +30,19 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'user_role') THEN
-        CREATE TYPE user_role AS ENUM ('ADMIN', 'RESCUE_LEAD', 'CITIZEN');
+        CREATE TYPE user_role AS ENUM ('ADMIN', 'CITIZEN');
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'user_status') THEN
         CREATE TYPE user_status AS ENUM ('ACTIVE', 'REVOKED');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'threat_level') THEN
-        CREATE TYPE threat_level AS ENUM ('SAFE', 'WATCH', 'WARNING', 'EVACUATE');
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'zone_color') THEN
+        CREATE TYPE zone_color AS ENUM ('GREEN', 'YELLOW', 'ORANGE', 'RED');
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shelter_status') THEN
         CREATE TYPE shelter_status AS ENUM ('OPEN', 'FULL');
-    END IF;
-
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'gps_source_type') THEN
-        CREATE TYPE gps_source_type AS ENUM ('LIVE_GPS', 'CACHED_GPS');
-    END IF;
-
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'sos_status') THEN
-        CREATE TYPE sos_status AS ENUM ('ACTIVE', 'DISPATCHED', 'EN_ROUTE', 'ON_SCENE', 'RESOLVED');
     END IF;
 END $$;
 
@@ -60,30 +51,37 @@ END $$;
 -- ----------------------------------------------------------------------------
 
 -- A. USERS TABLE
--- Stores credentials and roles for Officials (ADM-*, RES-*) and Citizens.
+-- Stores credentials and roles for Officials (ADM-*) and OTP-verified Citizens.
+-- Citizens store optional home_location (SRID 4326) for spatial flood alert matching.
 -- Strictly prohibits government identifiers (Aadhaar, PAN).
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     role user_role NOT NULL,
-    official_id VARCHAR(64) UNIQUE, -- e.g. ADM-1001, RES-2001 (NULL for citizens)
+    official_id VARCHAR(64) UNIQUE, -- e.g. ADM-1001 (NULL for citizens)
     contact VARCHAR(128) UNIQUE NOT NULL, -- Mobile phone (+E.164) or Email
-    password_hash TEXT, -- Bcrypt hash for officials; nullable for OTP citizens
+    password_hash TEXT, -- Bcrypt hash for admins; nullable for OTP citizens
     status user_status NOT NULL DEFAULT 'ACTIVE',
+    home_location GEOMETRY(Point, 4326), -- Citizen home pin for ST_DWithin flood alerts
+    subscribed_alerts BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_official_id_role CHECK (
-        (role IN ('ADMIN', 'RESCUE_LEAD') AND official_id IS NOT NULL) OR
+        (role = 'ADMIN' AND official_id IS NOT NULL) OR
         (role = 'CITIZEN' AND official_id IS NULL)
     )
 );
 
 -- B. FLOOD ZONES TABLE
--- Geofenced flood basins and catchment polygons with dynamic threat levels and telemetry.
+-- Geofenced flood basins and catchment polygons with AI weather predictions.
 CREATE TABLE IF NOT EXISTS flood_zones (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     name VARCHAR(255) NOT NULL,
-    threat_level threat_level NOT NULL DEFAULT 'SAFE',
+    zone_color zone_color NOT NULL DEFAULT 'GREEN',
     rainfall_mmh FLOAT NOT NULL DEFAULT 0.0 CHECK (rainfall_mmh >= 0.0),
+    predicted_rainfall_mmh FLOAT NOT NULL DEFAULT 0.0 CHECK (predicted_rainfall_mmh >= 0.0),
+    flood_probability FLOAT NOT NULL DEFAULT 0.0 CHECK (flood_probability >= 0.0 AND flood_probability <= 1.0),
+    prediction_horizon_mins INT NOT NULL DEFAULT 60 CHECK (prediction_horizon_mins > 0),
     geom GEOMETRY(Polygon, 4326) NOT NULL,
+    alert_sent_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -98,20 +96,16 @@ CREATE TABLE IF NOT EXISTS shelters (
     location GEOMETRY(Point, 4326) NOT NULL
 );
 
--- D. SOS TICKETS TABLE
--- Citizen and Guest emergency distress requests with strict single-active-ticket enforcement.
-CREATE TABLE IF NOT EXISTS sos_tickets (
+-- D. ZONE ALERT DISPATCHES TABLE
+-- Tracks broadcast flood warnings dispatched by Admins to nearby subscribed citizens.
+CREATE TABLE IF NOT EXISTS zone_alert_dispatches (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    citizen_id UUID REFERENCES users(id) ON DELETE SET NULL,
-    session_token VARCHAR(255) NOT NULL, -- Ephemeral guest token or citizen browser session
-    location GEOMETRY(Point, 4326) NOT NULL,
-    gps_source gps_source_type NOT NULL,
-    media_url TEXT, -- Live camera snapshot S3/CDN storage URL
-    note TEXT, -- Emergency description (trapped depth, medical condition, elderly/infants)
-    status sos_status NOT NULL DEFAULT 'ACTIVE',
-    assigned_rescue_id UUID REFERENCES users(id) ON DELETE SET NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    zone_id UUID NOT NULL REFERENCES flood_zones(id) ON DELETE CASCADE,
+    zone_color zone_color NOT NULL,
+    message_template TEXT NOT NULL,
+    recipients_count INT NOT NULL DEFAULT 0 CHECK (recipients_count >= 0),
+    triggered_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    dispatched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- E. AUDIT LOGS TABLE
@@ -120,7 +114,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     actor_id UUID REFERENCES users(id) ON DELETE RESTRICT,
     actor_role user_role NOT NULL,
-    action VARCHAR(100) NOT NULL, -- e.g. 'USER_REVOKED', 'MISSION_ASSIGNED', 'WEATHER_OVERRIDE'
+    action VARCHAR(100) NOT NULL, -- e.g. 'USER_REVOKED', 'ZONE_ALERT_DISPATCHED', 'WEATHER_OVERRIDE'
     target_id VARCHAR(255) NOT NULL, -- Referenced entity ID or identifier
     timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -129,34 +123,31 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 -- 4. INDEXES & CONSTRAINTS
 -- ----------------------------------------------------------------------------
 
--- Single-Active-Ticket Anti-Spam Partial Unique Index:
--- Enforces at the database engine level that no citizen/guest session can have
--- more than one active/pending SOS ticket at any given time.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sos_tickets_active_session_unique
-    ON sos_tickets(session_token)
-    WHERE status != 'RESOLVED';
-
 -- Spatial Indexes (GIST on SRID 4326):
--- Accelerates bounding box intersections, ST_Contains, and KNN (<->) distance queries.
+-- Accelerates ST_Contains, ST_DWithin alert matching, and KNN (<->) shelter queries.
+CREATE INDEX IF NOT EXISTS idx_users_home_location_gist
+    ON users USING GIST (home_location)
+    WHERE home_location IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_flood_zones_geom_gist
     ON flood_zones USING GIST (geom);
 
 CREATE INDEX IF NOT EXISTS idx_shelters_location_gist
     ON shelters USING GIST (location);
 
-CREATE INDEX IF NOT EXISTS idx_sos_tickets_location_gist
-    ON sos_tickets USING GIST (location);
-
--- B-Tree Indexes for Operational Lookups:
+-- B-Tree & Partial Indexes for Operational Lookups:
 CREATE INDEX IF NOT EXISTS idx_users_role_status
     ON users(role, status);
 
-CREATE INDEX IF NOT EXISTS idx_sos_tickets_status_created
-    ON sos_tickets(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_users_citizen_alert_subs
+    ON users(role, subscribed_alerts)
+    WHERE role = 'CITIZEN' AND subscribed_alerts = TRUE;
 
-CREATE INDEX IF NOT EXISTS idx_sos_tickets_assigned_rescue
-    ON sos_tickets(assigned_rescue_id)
-    WHERE assigned_rescue_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_flood_zones_color
+    ON flood_zones(zone_color);
+
+CREATE INDEX IF NOT EXISTS idx_zone_alert_dispatches_zone_time
+    ON zone_alert_dispatches(zone_id, dispatched_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_timestamp
     ON audit_logs(actor_id, timestamp DESC);
@@ -178,13 +169,6 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS trg_flood_zones_timestamp_update ON flood_zones;
 CREATE TRIGGER trg_flood_zones_timestamp_update
     BEFORE UPDATE ON flood_zones
-    FOR EACH ROW
-    EXECUTE FUNCTION trg_fn_update_timestamp();
-
--- Trigger: sos_tickets auto-update timestamp
-DROP TRIGGER IF EXISTS trg_sos_tickets_timestamp_update ON sos_tickets;
-CREATE TRIGGER trg_sos_tickets_timestamp_update
-    BEFORE UPDATE ON sos_tickets
     FOR EACH ROW
     EXECUTE FUNCTION trg_fn_update_timestamp();
 
