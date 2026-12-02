@@ -1,8 +1,10 @@
-"""Authentication router for Citizens (OTP) and Officials (Badge ID + Password + MFA)."""
+"""Authentication router for Citizens (OTP + spatial home location) and Admins (Badge ID + Password + MFA)."""
 
 import uuid
-from datetime import datetime, timezone
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
+from geoalchemy2.functions import ST_MakePoint, ST_SetSRID, ST_X, ST_Y
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,8 +30,23 @@ from app.schemas import (
 router = APIRouter(prefix="/auth", tags=["Authentication & RBAC"])
 
 
+def build_user_out(user: User, home_lat: Optional[float] = None, home_lng: Optional[float] = None) -> UserOut:
+    """Builds a clean UserOut response without raw WKB geometry serialization errors."""
+    return UserOut(
+        id=user.id,
+        role=user.role,
+        official_id=user.official_id,
+        contact=user.contact,
+        status=user.status,
+        subscribed_alerts=user.subscribed_alerts,
+        home_lat=home_lat,
+        home_lng=home_lng,
+        created_at=user.created_at,
+    )
+
+
 # ==============================================================================
-# CITIZEN AUTHENTICATION (Mobile/Email + OTP)
+# CITIZEN AUTHENTICATION (Mobile/Email + OTP + Optional Home Coordinates)
 # ==============================================================================
 
 @router.post(
@@ -53,7 +70,6 @@ async def send_citizen_otp(
             detail="Contact identifier cannot be blank",
         )
 
-    # Check or auto-provision Citizen user
     stmt = select(User).where(User.contact == contact)
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
@@ -61,7 +77,7 @@ async def send_citizen_otp(
     if user and user.status != UserStatus.ACTIVE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="This account has been revoked. Access denied.",
+            detail="This account has been deactivated. Access denied.",
         )
 
     if not user:
@@ -72,6 +88,7 @@ async def send_citizen_otp(
             contact=contact,
             password_hash=None,
             status=UserStatus.ACTIVE,
+            subscribed_alerts=True,
         )
         db.add(user)
         await db.commit()
@@ -89,7 +106,7 @@ async def send_citizen_otp(
 @router.post(
     "/citizen/verify-otp",
     response_model=TokenResponse,
-    summary="Verify OTP and return Citizen JWT Session",
+    summary="Verify OTP, optionally register home coordinates, and return Citizen JWT",
 )
 async def verify_citizen_otp(
     payload: CitizenVerifyOtpRequest,
@@ -97,7 +114,8 @@ async def verify_citizen_otp(
 ):
     """
     Validates candidate OTP code against transient cache.
-    On success, issues an authenticated JWT token with role=CITIZEN.
+    If optional `lat` and `lng` are provided, persists `users.home_location` (SRID 4326)
+    and sets `subscribed_alerts = True` for spatial flood alert targeting.
     """
     contact = payload.contact.strip()
     code = payload.otp_code.strip()
@@ -109,21 +127,41 @@ async def verify_citizen_otp(
             detail="Invalid or expired OTP code. Please request a fresh code.",
         )
 
-    stmt = select(User).where(User.contact == contact)
+    stmt = select(
+        User,
+        ST_Y(User.home_location).label("home_lat"),
+        ST_X(User.home_location).label("home_lng"),
+    ).where(User.contact == contact)
     result = await db.execute(stmt)
-    user = result.scalar_one_or_none()
+    row = result.first()
 
-    if not user:
+    if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User account not found",
         )
 
+    user: User = row[0]
+    home_lat: Optional[float] = float(row[1]) if row[1] is not None else None
+    home_lng: Optional[float] = float(row[2]) if row[2] is not None else None
+
     if user.status != UserStatus.ACTIVE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account has been revoked by administration",
+            detail="Account has been deactivated by administration",
         )
+
+    if payload.lat is not None and payload.lng is not None:
+        user.home_location = ST_SetSRID(ST_MakePoint(payload.lng, payload.lat), 4326)
+        user.subscribed_alerts = True if payload.subscribed_alerts is None else payload.subscribed_alerts
+        home_lat = payload.lat
+        home_lng = payload.lng
+        await db.commit()
+        await db.refresh(user)
+    elif payload.subscribed_alerts is not None and user.subscribed_alerts != payload.subscribed_alerts:
+        user.subscribed_alerts = payload.subscribed_alerts
+        await db.commit()
+        await db.refresh(user)
 
     access_token = create_access_token(
         subject=user.contact,
@@ -135,26 +173,26 @@ async def verify_citizen_otp(
         access_token=access_token,
         token_type="bearer",
         role=user.role.value,
-        user=UserOut.model_validate(user),
+        user=build_user_out(user, home_lat=home_lat, home_lng=home_lng),
     )
 
 
 # ==============================================================================
-# OFFICIALS AUTHENTICATION (ADM-* and RES-* Badges)
+# ADMIN AUTHENTICATION (ADM-* Badges Only)
 # ==============================================================================
 
 @router.post(
     "/official/login",
     response_model=TokenResponse,
-    summary="Authenticate Admin or Rescue Lead via Badge ID, Password & MFA",
+    summary="Authenticate Administrator (ADM-*) via Badge ID, Password & MFA",
 )
 async def official_login(
     payload: OfficialLoginRequest,
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Validates official badge ID (e.g. ADM-1001, RES-2001), bcrypt password hash,
-    and 6-digit MFA code. Enforces live ACTIVE status. Returns role-scoped JWT.
+    Validates Admin badge ID (e.g. ADM-1001), bcrypt password hash, and 6-digit MFA code.
+    Enforces strict ADMIN role and live ACTIVE status. Returns role-scoped JWT.
     """
     badge_id = payload.official_id.strip().upper()
     password = payload.password
@@ -163,28 +201,26 @@ async def official_login(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
-    if not user:
+    if not user or user.role != UserRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid official badge ID or credentials",
+            detail="Invalid administrator badge ID or credentials",
         )
 
     if user.status != UserStatus.ACTIVE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access revoked: This official account has been deactivated by an Administrator",
+            detail="Access denied: This administrator account is inactive",
         )
 
     if not verify_password(password, user.password_hash or ""):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid official badge ID or credentials",
+            detail="Invalid administrator badge ID or credentials",
         )
 
-    # MFA Validation (In dev/demo mode, accepts DEV_MFA_CODE or any valid 6-digit code)
     mfa_code = payload.mfa_code.strip() if payload.mfa_code else "000000"
     if settings.ENVIRONMENT == "production":
-        # In full production, hook up TOTP / pyotp verification
         if mfa_code != settings.DEV_MFA_CODE and len(mfa_code) != 6:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -207,7 +243,7 @@ async def official_login(
         access_token=access_token,
         token_type="bearer",
         role=user.role.value,
-        user=UserOut.model_validate(user),
+        user=build_user_out(user),
     )
 
 
@@ -222,6 +258,15 @@ async def official_login(
 )
 async def get_current_user_profile(
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Returns profile for currently active authenticated user with real-time status."""
-    return UserOut.model_validate(current_user)
+    """Returns profile for currently active authenticated user including home coordinates if set."""
+    stmt = select(
+        ST_Y(User.home_location).label("home_lat"),
+        ST_X(User.home_location).label("home_lng"),
+    ).where(User.id == current_user.id)
+    row = (await db.execute(stmt)).first()
+    home_lat = float(row[0]) if row and row[0] is not None else None
+    home_lng = float(row[1]) if row and row[1] is not None else None
+
+    return build_user_out(current_user, home_lat=home_lat, home_lng=home_lng)

@@ -3,15 +3,13 @@
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import (
-    GpsSourceType,
     ShelterStatus,
-    SosStatus,
-    ThreatLevel,
     UserRole,
     UserStatus,
+    ZoneColor,
 )
 
 
@@ -25,6 +23,9 @@ class UserOut(BaseModel):
     official_id: Optional[str] = None
     contact: str
     status: UserStatus
+    subscribed_alerts: bool = True
+    home_lat: Optional[float] = None
+    home_lng: Optional[float] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -43,10 +44,13 @@ class CitizenSendOtpResponse(BaseModel):
 class CitizenVerifyOtpRequest(BaseModel):
     contact: str
     otp_code: str = Field(..., min_length=4, max_length=8)
+    lat: Optional[float] = Field(None, ge=-90.0, le=90.0, description="Citizen home latitude (WGS 84)")
+    lng: Optional[float] = Field(None, ge=-180.0, le=180.0, description="Citizen home longitude (WGS 84)")
+    subscribed_alerts: Optional[bool] = Field(default=True)
 
 
 class OfficialLoginRequest(BaseModel):
-    official_id: str = Field(..., description="Official badge ID, e.g. ADM-1001 or RES-2001")
+    official_id: str = Field(..., description="Official badge ID, e.g. ADM-1001")
     password: str = Field(..., min_length=6)
     mfa_code: Optional[str] = Field(default="000000", description="6-digit MFA verification code")
 
@@ -65,64 +69,25 @@ class UserRevokeResponse(BaseModel):
 
 
 # ==============================================================================
-# SOS SCHEMAS
-# ==============================================================================
-
-class SosCreateJSONRequest(BaseModel):
-    lat: float = Field(..., ge=-90.0, le=90.0)
-    lng: float = Field(..., ge=-180.0, le=180.0)
-    gps_source: GpsSourceType = GpsSourceType.LIVE_GPS
-    session_token: str = Field(..., min_length=6, description="Browser session or guest token")
-    note: Optional[str] = None
-    media_url: Optional[str] = None
-
-
-class SosTicketOut(BaseModel):
-    id: uuid.UUID
-    citizen_id: Optional[uuid.UUID] = None
-    session_token: str
-    lat: float
-    lng: float
-    gps_source: GpsSourceType
-    media_url: Optional[str] = None
-    note: Optional[str] = None
-    status: SosStatus
-    assigned_rescue_id: Optional[uuid.UUID] = None
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class SosAssignRequest(BaseModel):
-    rescue_lead_id: uuid.UUID = Field(..., description="UUID of the assigned Rescue Lead")
-
-
-class SosStatusUpdateRequest(BaseModel):
-    status: str = Field(..., description="New mission status: EN_ROUTE, ON_SCENE, RESCUED, or RESOLVED")
-    note: Optional[str] = Field(None, description="Optional field progress notes")
-
-
-class SosSafeResponse(BaseModel):
-    message: str
-    ticket_id: uuid.UUID
-    status: SosStatus
-
-
-# ==============================================================================
-# MAP & WEATHER SCHEMAS
+# MAP, AI WEATHER PREDICTION & ALERT DISPATCH SCHEMAS
 # ==============================================================================
 
 class ZoneOverrideRequest(BaseModel):
-    threat_level: ThreatLevel
-    rainfall_mmh: Optional[float] = None
+    zone_color: ZoneColor
+    predicted_rainfall_mmh: Optional[float] = Field(None, ge=0.0)
+    flood_probability: Optional[float] = Field(None, ge=0.0, le=1.0)
+    prediction_horizon_mins: Optional[int] = Field(None, gt=0)
 
 
 class FloodZoneOut(BaseModel):
     id: uuid.UUID
     name: str
-    threat_level: ThreatLevel
+    zone_color: ZoneColor
     rainfall_mmh: float
+    predicted_rainfall_mmh: float
+    flood_probability: float
+    prediction_horizon_mins: int
+    alert_sent_at: Optional[datetime] = None
     updated_at: datetime
     geojson: Dict[str, Any]
 
@@ -143,10 +108,34 @@ class ShelterOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ZoneAlertDispatchRequest(BaseModel):
+    buffer_meters: float = Field(default=2000.0, ge=100.0, le=50000.0)
+    custom_message: Optional[str] = None
+
+
+class ZoneAlertDispatchOut(BaseModel):
+    id: uuid.UUID
+    zone_id: uuid.UUID
+    zone_name: Optional[str] = None
+    zone_color: ZoneColor
+    message_template: str
+    recipients_count: int
+    triggered_by: uuid.UUID
+    dispatched_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SendZoneAlertResponse(BaseModel):
+    dispatch: ZoneAlertDispatchOut
+    nearest_shelter: Optional[str] = None
+    notified_contacts: List[str] = []
+
+
 class MapStateResponse(BaseModel):
     flood_zones: List[FloodZoneOut]
     shelters: List[ShelterOut]
-    active_sos: List[SosTicketOut]
+    recent_alerts: List[ZoneAlertDispatchOut]
 
 
 # ==============================================================================

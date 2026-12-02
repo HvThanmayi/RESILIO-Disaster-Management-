@@ -2,19 +2,18 @@
 
 import enum
 import uuid
-from datetime import datetime
-from typing import Optional
 
 from geoalchemy2 import Geometry
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
+    Enum as SAEnum,
     Float,
     ForeignKey,
     Integer,
     String,
     Text,
-    Enum as SAEnum,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -29,7 +28,6 @@ from app.database import Base
 
 class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"
-    RESCUE_LEAD = "RESCUE_LEAD"
     CITIZEN = "CITIZEN"
 
 
@@ -38,29 +36,16 @@ class UserStatus(str, enum.Enum):
     REVOKED = "REVOKED"
 
 
-class ThreatLevel(str, enum.Enum):
-    SAFE = "SAFE"
-    WATCH = "WATCH"
-    WARNING = "WARNING"
-    EVACUATE = "EVACUATE"
+class ZoneColor(str, enum.Enum):
+    GREEN = "GREEN"
+    YELLOW = "YELLOW"
+    ORANGE = "ORANGE"
+    RED = "RED"
 
 
 class ShelterStatus(str, enum.Enum):
     OPEN = "OPEN"
     FULL = "FULL"
-
-
-class GpsSourceType(str, enum.Enum):
-    LIVE_GPS = "LIVE_GPS"
-    CACHED_GPS = "CACHED_GPS"
-
-
-class SosStatus(str, enum.Enum):
-    ACTIVE = "ACTIVE"
-    DISPATCHED = "DISPATCHED"
-    EN_ROUTE = "EN_ROUTE"
-    ON_SCENE = "ON_SCENE"
-    RESOLVED = "RESOLVED"
 
 
 # ==============================================================================
@@ -83,24 +68,19 @@ class User(Base):
         nullable=False,
         default=UserStatus.ACTIVE,
     )
+    home_location = Column(Geometry("POINT", srid=4326), nullable=True)
+    subscribed_alerts = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     # Relationships
-    sos_tickets = relationship(
-        "SosTicket",
-        foreign_keys="SosTicket.citizen_id",
-        back_populates="citizen",
-        lazy="selectin",
-    )
-    assigned_missions = relationship(
-        "SosTicket",
-        foreign_keys="SosTicket.assigned_rescue_id",
-        back_populates="assigned_rescue",
-        lazy="selectin",
-    )
     audit_actions = relationship(
         "AuditLog",
         back_populates="actor",
+        lazy="selectin",
+    )
+    dispatched_alerts = relationship(
+        "ZoneAlertDispatch",
+        back_populates="triggered_by_user",
         lazy="selectin",
     )
 
@@ -110,18 +90,29 @@ class FloodZone(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String(255), nullable=False)
-    threat_level = Column(
-        SAEnum(ThreatLevel, name="threat_level", create_type=False),
+    zone_color = Column(
+        SAEnum(ZoneColor, name="zone_color", create_type=False),
         nullable=False,
-        default=ThreatLevel.SAFE,
+        default=ZoneColor.GREEN,
     )
     rainfall_mmh = Column(Float, nullable=False, default=0.0)
+    predicted_rainfall_mmh = Column(Float, nullable=False, default=0.0)
+    flood_probability = Column(Float, nullable=False, default=0.0)
+    prediction_horizon_mins = Column(Integer, nullable=False, default=60)
     geom = Column(Geometry("POLYGON", srid=4326), nullable=False)
+    alert_sent_at = Column(DateTime(timezone=True), nullable=True)
     updated_at = Column(
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+    # Relationships
+    alert_dispatches = relationship(
+        "ZoneAlertDispatch",
+        back_populates="zone",
+        lazy="selectin",
     )
 
 
@@ -140,46 +131,32 @@ class Shelter(Base):
     location = Column(Geometry("POINT", srid=4326), nullable=False)
 
 
-class SosTicket(Base):
-    __tablename__ = "sos_tickets"
+class ZoneAlertDispatch(Base):
+    __tablename__ = "zone_alert_dispatches"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    citizen_id = Column(
+    zone_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    session_token = Column(String(255), nullable=False, index=True)
-    location = Column(Geometry("POINT", srid=4326), nullable=False)
-    gps_source = Column(
-        SAEnum(GpsSourceType, name="gps_source_type", create_type=False),
+        ForeignKey("flood_zones.id", ondelete="CASCADE"),
         nullable=False,
-    )
-    media_url = Column(Text, nullable=True)
-    note = Column(Text, nullable=True)
-    status = Column(
-        SAEnum(SosStatus, name="sos_status", create_type=False),
-        nullable=False,
-        default=SosStatus.ACTIVE,
         index=True,
     )
-    assigned_rescue_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
-    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    updated_at = Column(
-        DateTime(timezone=True),
+    zone_color = Column(
+        SAEnum(ZoneColor, name="zone_color", create_type=False),
         nullable=False,
-        server_default=func.now(),
-        onupdate=func.now(),
     )
+    message_template = Column(Text, nullable=False)
+    recipients_count = Column(Integer, nullable=False, default=0)
+    triggered_by = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    dispatched_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     # Relationships
-    citizen = relationship("User", foreign_keys=[citizen_id], back_populates="sos_tickets")
-    assigned_rescue = relationship("User", foreign_keys=[assigned_rescue_id], back_populates="assigned_missions")
+    zone = relationship("FloodZone", back_populates="alert_dispatches")
+    triggered_by_user = relationship("User", back_populates="dispatched_alerts")
 
 
 class AuditLog(Base):
