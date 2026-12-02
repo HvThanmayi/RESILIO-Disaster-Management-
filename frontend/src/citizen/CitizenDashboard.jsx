@@ -2,623 +2,513 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../shared/AuthContext';
 import { useLiveSocket } from '../shared/useLiveSocket';
 import FloodMap from '../shared/FloodMap';
-import LiveCameraModal from './LiveCameraModal';
-import { subscribeOutbox, flushOutbox } from './offlineOutbox';
 import {
   AlertTriangle,
-  Shield,
-  Siren,
+  BellRing,
+  Building2,
+  CheckCircle2,
+  CloudRain,
+  Clock,
+  LogIn,
   LogOut,
+  MapPin,
+  PhoneCall,
+  RefreshCw,
+  ShieldCheck,
   Wifi,
   WifiOff,
-  CheckCircle,
-  Navigation,
-  Clock,
-  History,
-  Building2,
-  ChevronRight,
-  RefreshCw,
-  PhoneCall,
-  User,
-  HeartHandshake
+  X,
 } from 'lucide-react';
 
+const ZONE_BANNER_STYLES = {
+  RED: {
+    bg: 'bg-red-600',
+    text: 'text-white',
+    badge: 'bg-red-950 text-red-100 border-red-800',
+    card: 'bg-red-50 border-red-300 text-red-950',
+    advisory: 'CRITICAL FLOOD ALERT: High flash-flood probability. Evacuate low-lying areas immediately.',
+  },
+  ORANGE: {
+    bg: 'bg-orange-500',
+    text: 'text-white',
+    badge: 'bg-orange-950 text-orange-100 border-orange-800',
+    card: 'bg-orange-50 border-orange-300 text-orange-950',
+    advisory: 'FLOOD WARNING: Heavy cloudburst predicted. Avoid flood-prone roads and prepare to move.',
+  },
+  YELLOW: {
+    bg: 'bg-amber-500',
+    text: 'text-slate-950',
+    badge: 'bg-amber-950 text-amber-100 border-amber-800',
+    card: 'bg-amber-50 border-amber-300 text-amber-950',
+    advisory: 'WEATHER WATCH: Moderate-to-heavy rainfall forecast. Monitor local water levels.',
+  },
+  GREEN: {
+    bg: 'bg-emerald-600',
+    text: 'text-white',
+    badge: 'bg-emerald-950 text-emerald-100 border-emerald-800',
+    card: 'bg-emerald-50 border-emerald-200 text-emerald-950',
+    advisory: 'NORMAL CONDITIONS: Predicted rainfall within safe drainage capacity.',
+  },
+};
+
+const COLOR_WEIGHT = { RED: 4, ORANGE: 3, YELLOW: 2, GREEN: 1 };
+
 export default function CitizenDashboard() {
-  const { user, role, isGuest, logout, sessionToken, token } = useAuth();
+  const { user, isCitizen, logout, exitPublicPortal } = useAuth();
   const { isConnected, subscribe } = useLiveSocket();
 
-  // Navigation tab: 'live' | 'history'
-  const [activeTab, setActiveTab] = useState('live');
-
-  // Core Data States
-  const [mapState, setMapState] = useState({ flood_zones: [], shelters: [], active_sos: [] });
+  const [mapState, setMapState] = useState({ flood_zones: [], shelters: [], recent_alerts: [] });
   const [nearestShelters, setNearestShelters] = useState([]);
-  const [activeTicket, setActiveTicket] = useState(null);
-  const [sosHistory, setSosHistory] = useState([]);
-  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [userCoords, setUserCoords] = useState(() => {
+    if (user?.home_lat != null && user?.home_lng != null) {
+      return { lat: user.home_lat, lng: user.home_lng };
+    }
+    return { lat: 13.015, lng: 80.22 };
+  });
+  const [mapCenter, setMapCenter] = useState([13.015, 80.22]);
+  const [mapZoom, setMapZoom] = useState(12);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Weather Banner Telemetry
-  const [weatherAlert, setWeatherAlert] = useState({
-    threat_level: 'WATCH',
-    rainfall_mmh: 46.0,
+  // Active AI Prediction Summary
+  const [aiForecast, setAiForecast] = useState({
+    zone_color: 'YELLOW',
     zone_name: 'Cooum Urban Channel Corridor',
-    updated_at: new Date().toISOString(),
+    predicted_rainfall_mmh: 48.5,
+    flood_probability: 0.46,
+    prediction_horizon_mins: 90,
   });
 
-  // Offline Outbox Sync Pill
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [pendingOutboxCount, setPendingOutboxCount] = useState(0);
+  // Live Admin Zone Alert Broadcast Banner
+  const [liveDispatchAlert, setLiveDispatchAlert] = useState(null);
 
-  // UI Modals
-  const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
-  const [safeResolving, setSafeResolving] = useState(false);
-
-  // 1. Online / Offline listeners & Outbox subscriptions
+  // Detect browser GPS coordinates on mount if not already registered
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
+    if (user?.home_lat != null && user?.home_lng != null) {
+      setUserCoords({ lat: user.home_lat, lng: user.home_lng });
+      setMapCenter([user.home_lat, user.home_lng]);
+      return;
+    }
 
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setUserCoords(coords);
+        setMapCenter([coords.lat, coords.lng]);
+      },
+      () => {},
+      { enableHighAccuracy: false, timeout: 4000, maximumAge: 60000 }
+    );
+  }, [user]);
 
-    const unsubscribe = subscribeOutbox((count) => {
-      setPendingOutboxCount(count);
-    });
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      unsubscribe();
-    };
+  const fetchNearestShelters = useCallback(async (lat, lng) => {
+    try {
+      const res = await fetch(`/api/v1/shelters/nearest?lat=${lat}&lng=${lng}&limit=6`);
+      if (res.ok) {
+        const data = await res.json();
+        setNearestShelters(data);
+      }
+    } catch (err) {
+      console.warn('Failed to fetch nearest shelters:', err);
+    }
   }, []);
 
-  // 2. Fetch Initial Map State & Nearest Shelters
   const refreshMapData = useCallback(async () => {
+    setRefreshing(true);
     try {
       const res = await fetch('/api/v1/map/state');
       if (res.ok) {
         const data = await res.json();
         setMapState(data);
 
-        // Derive highest threat level from zones
         if (data.flood_zones && data.flood_zones.length > 0) {
-          const sorted = [...data.flood_zones].sort((a, b) => {
-            const weights = { EVACUATE: 4, WARNING: 3, WATCH: 2, SAFE: 1 };
-            return (weights[b.threat_level] || 0) - (weights[a.threat_level] || 0);
-          });
-          const highest = sorted[0];
-          setWeatherAlert({
-            threat_level: highest.threat_level,
-            rainfall_mmh: highest.rainfall_mmh,
-            zone_name: highest.name,
-            updated_at: highest.updated_at,
+          const sorted = [...data.flood_zones].sort(
+            (a, b) => (COLOR_WEIGHT[b.zone_color] || 0) - (COLOR_WEIGHT[a.zone_color] || 0)
+          );
+          const topZone = sorted[0];
+          setAiForecast({
+            zone_color: topZone.zone_color || 'GREEN',
+            zone_name: topZone.name,
+            predicted_rainfall_mmh: topZone.predicted_rainfall_mmh ?? topZone.rainfall_mmh ?? 0,
+            flood_probability: topZone.flood_probability ?? 0,
+            prediction_horizon_mins: topZone.prediction_horizon_mins ?? 60,
           });
         }
 
-        // Check if there is an active ticket belonging to this citizen / session_token
-        if (data.active_sos) {
-          const mine = data.active_sos.find(
-            (t) => (user?.id && t.citizen_id === user.id) || t.session_token === sessionToken
-          );
-          if (mine) {
-            setActiveTicket(mine);
-          }
+        if (data.recent_alerts && data.recent_alerts.length > 0) {
+          setLiveDispatchAlert((prev) => prev || data.recent_alerts[0]);
         }
       }
     } catch (err) {
       console.warn('Map state load failed:', err);
+    } finally {
+      setRefreshing(false);
     }
-  }, [user, sessionToken]);
-
-  // Fetch nearest shelters
-  const fetchNearestShelters = useCallback(async (lat = 13.015, lng = 80.22) => {
-    try {
-      const res = await fetch(`/api/v1/shelters/nearest?lat=${lat}&lng=${lng}&limit=3`);
-      if (res.ok) {
-        const data = await res.json();
-        setNearestShelters(data);
-      }
-    } catch {}
   }, []);
 
   useEffect(() => {
     refreshMapData();
-    fetchNearestShelters();
-  }, [refreshMapData, fetchNearestShelters]);
+    fetchNearestShelters(userCoords.lat, userCoords.lng);
+  }, [refreshMapData, fetchNearestShelters, userCoords.lat, userCoords.lng]);
 
-  // 3. Fetch Citizen SOS History (authenticated users only)
-  const fetchHistory = useCallback(async () => {
-    if (isGuest || !token) return;
-    setLoadingHistory(true);
-    try {
-      const res = await fetch('/api/v1/sos/history', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSosHistory(data);
-      }
-    } catch (err) {
-      console.warn('Error fetching history:', err);
-    } finally {
-      setLoadingHistory(false);
-    }
-  }, [isGuest, token]);
-
+  // Real-time WebSocket Subscriptions
   useEffect(() => {
-    if (activeTab === 'history') {
-      fetchHistory();
-    }
-  }, [activeTab, fetchHistory]);
-
-  // 4. WebSocket Live Event Subscriptions
-  useEffect(() => {
-    const unsubCreated = subscribe('SOS_CREATED', (ticket) => {
-      setMapState((prev) => ({
-        ...prev,
-        active_sos: [...prev.active_sos.filter((t) => t.id !== ticket.id), ticket],
-      }));
-      if ((user?.id && ticket.citizen_id === user.id) || ticket.session_token === sessionToken) {
-        setActiveTicket(ticket);
-      }
-    });
-
-    const unsubUpdated = subscribe('SOS_UPDATED', (ticket) => {
-      setMapState((prev) => ({
-        ...prev,
-        active_sos: prev.active_sos.map((t) => (t.id === ticket.id ? ticket : t)),
-      }));
-      if (activeTicket && activeTicket.id === ticket.id) {
-        setActiveTicket(ticket);
-      }
-    });
-
-    const unsubResolved = subscribe('SOS_RESOLVED', (data) => {
-      setMapState((prev) => ({
-        ...prev,
-        active_sos: prev.active_sos.filter((t) => t.id !== data.ticket_id),
-      }));
-      if (activeTicket && (activeTicket.id === data.ticket_id || activeTicket.id === 'queued_' + data.ticket_id)) {
-        setActiveTicket(null);
-      }
-    });
-
-    const unsubWeather = subscribe('WEATHER_ALERT_UPDATED', (data) => {
-      setWeatherAlert({
-        threat_level: data.threat_level,
-        rainfall_mmh: data.rainfall_mmh,
+    const unsubPrediction = subscribe('WEATHER_PREDICTION_UPDATED', (data) => {
+      setAiForecast({
+        zone_color: data.zone_color || 'GREEN',
         zone_name: data.zone_name,
-        updated_at: data.updated_at,
+        predicted_rainfall_mmh: data.predicted_rainfall_mmh ?? data.rainfall_mmh ?? 0,
+        flood_probability: data.flood_probability ?? 0,
+        prediction_horizon_mins: data.prediction_horizon_mins ?? 60,
       });
       refreshMapData();
     });
 
+    const unsubDispatch = subscribe('ZONE_ALERT_DISPATCHED', (data) => {
+      setLiveDispatchAlert(data);
+      refreshMapData();
+    });
+
     return () => {
-      unsubCreated();
-      unsubUpdated();
-      unsubResolved();
-      unsubWeather();
+      unsubPrediction();
+      unsubDispatch();
     };
-  }, [subscribe, user, sessionToken, activeTicket, refreshMapData]);
+  }, [subscribe, refreshMapData]);
 
-  // 5. "I AM SAFE" Resolution Button Handler
-  const handleMarkSafe = async () => {
-    if (!activeTicket) return;
-    setSafeResolving(true);
-    try {
-      const res = await fetch(`/api/v1/sos/${activeTicket.id}/safe`, {
-        method: 'PATCH',
-      });
-      if (res.ok) {
-        setActiveTicket(null);
-        refreshMapData();
-      }
-    } catch (err) {
-      console.error('Failed to mark safe:', err);
-    } finally {
-      setSafeResolving(false);
-    }
-  };
+  const currentBanner = ZONE_BANNER_STYLES[aiForecast.zone_color] || ZONE_BANNER_STYLES.GREEN;
+  const probPct = Math.round((aiForecast.flood_probability || 0) * 100);
 
-  // Weather Banner Styling Matrix
-  const WEATHER_BANNER_STYLES = {
-    EVACUATE: {
-      bg: 'bg-red-600',
-      text: 'text-white',
-      badge: 'bg-red-950 text-red-200 border-red-800',
-      advisory: 'MANDATORY EVACUATION: Move immediately to nearest high-ground shelter.',
-    },
-    WARNING: {
-      bg: 'bg-orange-500',
-      text: 'text-white',
-      badge: 'bg-orange-950 text-orange-200 border-orange-800',
-      advisory: 'SEVERE FLOOD WARNING: Inundation probable. Prepare emergency essentials.',
-    },
-    WATCH: {
-      bg: 'bg-amber-500',
-      text: 'text-slate-950',
-      badge: 'bg-amber-950 text-amber-200 border-amber-800',
-      advisory: 'FLOOD WATCH ACTIVE: Waterways rising. Monitor alerts and avoid low crossings.',
-    },
-    SAFE: {
-      bg: 'bg-emerald-600',
-      text: 'text-white',
-      badge: 'bg-emerald-950 text-emerald-200 border-emerald-800',
-      advisory: 'NORMAL OPERATIONS: Precipitation below critical threshold.',
-    },
-  };
-
-  const currentBanner = WEATHER_BANNER_STYLES[weatherAlert.threat_level] || WEATHER_BANNER_STYLES.SAFE;
+  // Merge OPEN nearest shelters with any FULL shelters from mapState for complete visibility
+  const openIds = new Set(nearestShelters.map((s) => s.id));
+  const fullShelters = (mapState.shelters || []).filter((s) => !openIds.has(s.id));
+  const combinedShelters = [...nearestShelters, ...fullShelters];
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground">
       {/* ==================================================================== */}
-      {/* 1. TOP LIVE WEATHER THREAT BANNER */}
+      {/* 1. LIVE AI WEATHER FORECAST THREAT BANNER */}
       {/* ==================================================================== */}
-      <section className={`${currentBanner.bg} ${currentBanner.text} px-4 py-2.5 shadow-md flex items-center justify-between text-xs z-30 transition-colors duration-300`}>
+      <section
+        className={`${currentBanner.bg} ${currentBanner.text} px-4 py-2.5 shadow-md flex items-center justify-between text-xs z-30 transition-colors duration-300`}
+      >
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <AlertTriangle className="w-5 h-5 flex-shrink-0 animate-pulse" />
+          <CloudRain className="w-5 h-5 flex-shrink-0 animate-pulse" />
           <div className="flex items-center gap-2 flex-wrap truncate">
-            <span className={`px-2 py-0.5 rounded font-black tracking-wider uppercase text-[10px] border ${currentBanner.badge}`}>
-              {weatherAlert.threat_level}
+            <span
+              className={`px-2 py-0.5 rounded font-black tracking-wider uppercase text-[10px] border ${currentBanner.badge}`}
+            >
+              AI FORECAST: {aiForecast.zone_color}
             </span>
-            <span className="font-bold truncate">{weatherAlert.zone_name}</span>
-            <span className="opacity-80">({weatherAlert.rainfall_mmh} mm/h)</span>
-            <span className="hidden md:inline opacity-90 border-l border-current/20 pl-2">
+            <span className="font-bold truncate">{aiForecast.zone_name}</span>
+            <span className="font-mono opacity-95">
+              {aiForecast.predicted_rainfall_mmh} mm/h &bull; {probPct}% risk in {aiForecast.prediction_horizon_mins}m
+            </span>
+            <span className="hidden lg:inline opacity-90 border-l border-current/25 pl-2">
               {currentBanner.advisory}
             </span>
           </div>
         </div>
 
-        {/* Sync Status Pill */}
         <div className="flex items-center gap-2 flex-shrink-0 pl-2">
-          {!isOnline || pendingOutboxCount > 0 ? (
-            <button
-              onClick={() => flushOutbox()}
-              className="flex items-center gap-1.5 bg-amber-400 text-amber-950 px-2.5 py-1 rounded-full text-[11px] font-bold shadow animate-pulse hover:bg-amber-300 transition-colors"
-            >
-              <WifiOff className="w-3.5 h-3.5" />
-              <span>Offline: {pendingOutboxCount} Queued</span>
-              <RefreshCw className="w-3 h-3 ml-0.5" />
-            </button>
-          ) : (
-            <div className="flex items-center gap-1.5 bg-black/20 text-white px-2.5 py-1 rounded-full text-[11px] font-medium backdrop-blur-sm">
-              <Wifi className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Online</span>
-            </div>
-          )}
+          <div className="flex items-center gap-1.5 bg-black/20 text-white px-2.5 py-1 rounded-full text-[11px] font-medium backdrop-blur-sm">
+            {isConnected ? (
+              <>
+                <Wifi className="w-3.5 h-3.5 text-emerald-300" />
+                <span className="hidden sm:inline">Live Alerts</span>
+              </>
+            ) : (
+              <>
+                <WifiOff className="w-3.5 h-3.5 text-amber-300" />
+                <span className="hidden sm:inline">Reconnecting</span>
+              </>
+            )}
+          </div>
         </div>
       </section>
 
       {/* ==================================================================== */}
-      {/* 2. CITIZEN NAVBAR */}
+      {/* 2. REAL-TIME ADMIN ZONE ALERT DISPATCH BANNER (RED / ORANGE / YELLOW) */}
       {/* ==================================================================== */}
-      <header className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between z-20 shadow-sm">
+      {liveDispatchAlert && (
+        <section
+          className={`px-4 py-2.5 border-b flex items-center justify-between gap-3 text-xs z-20 ${
+            (ZONE_BANNER_STYLES[liveDispatchAlert.zone_color] || ZONE_BANNER_STYLES.YELLOW).card
+          }`}
+        >
+          <div className="flex items-center gap-2.5 overflow-hidden">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 animate-bounce" />
+            <div className="truncate sm:whitespace-normal">
+              <span className="font-black uppercase tracking-wider mr-2">
+                [{liveDispatchAlert.zone_color} DISPATCH]
+              </span>
+              <span className="font-semibold">{liveDispatchAlert.message_template}</span>
+              {liveDispatchAlert.dispatched_at && (
+                <span className="ml-2 text-[10px] opacity-75 font-mono inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3" />
+                  {new Date(liveDispatchAlert.dispatched_at).toLocaleTimeString()}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setLiveDispatchAlert(null)}
+            className="p-1 rounded-lg hover:bg-black/10 transition-colors flex-shrink-0"
+            aria-label="Dismiss alert banner"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </section>
+      )}
+
+      {/* ==================================================================== */}
+      {/* 3. CITIZEN HEADER + PERSISTENT HELPLINE BUTTONS */}
+      {/* ==================================================================== */}
+      <header className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 z-20 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-black text-base shadow-sm">
             R
           </div>
           <div>
             <h1 className="text-sm font-black text-slate-900 leading-none">RESILIO Citizen Portal</h1>
-            <p className="text-[10px] font-semibold text-slate-600">
-              {isGuest ? (
-                <span className="text-amber-700 font-bold">Guest Emergency Session</span>
+            <p className="text-[10px] font-semibold text-slate-600 mt-0.5">
+              {isCitizen ? (
+                <span className="text-emerald-700 font-bold">OTP Verified: {user?.contact}</span>
               ) : (
-                <span>{user?.contact}</span>
+                <span className="text-blue-700 font-bold">Public Live Weather & Shelters</span>
               )}
             </p>
           </div>
         </div>
 
-        {/* Tab Controls & Signout */}
+        {/* Persistent Helpline Actions + Auth Controls */}
         <div className="flex items-center gap-2">
-          {!isGuest && (
-            <div className="flex p-0.5 bg-slate-100 rounded-lg text-xs font-bold mr-2">
-              <button
-                onClick={() => setActiveTab('live')}
-                className={`px-3 py-1 rounded-md transition-colors ${
-                  activeTab === 'live' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Live Map
-              </button>
-              <button
-                onClick={() => setActiveTab('history')}
-                className={`px-3 py-1 rounded-md transition-colors ${
-                  activeTab === 'history' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                My SOS History
-              </button>
-            </div>
-          )}
+          <a
+            href="tel:1070"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow-sm transition-colors"
+          >
+            <PhoneCall className="w-3.5 h-3.5" />
+            <span>📞 Helpline (1070)</span>
+          </a>
+
+          <a
+            href="tel:112"
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-colors"
+          >
+            <PhoneCall className="w-3.5 h-3.5 text-red-400" />
+            <span>Emergency (112)</span>
+          </a>
 
           <button
-            onClick={logout}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            type="button"
+            onClick={() => {
+              refreshMapData();
+              fetchNearestShelters(userCoords.lat, userCoords.lng);
+            }}
+            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors"
+            title="Refresh telemetry"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>{isGuest ? 'Exit Guest' : 'Sign Out'}</span>
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
+
+          {isCitizen ? (
+            <button
+              type="button"
+              onClick={logout}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={exitPublicPortal}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>OTP Alert Sign-In</span>
+            </button>
+          )}
         </div>
       </header>
 
       {/* ==================================================================== */}
-      {/* 3. MAIN WORKSPACE (LIVE MAP vs SOS HISTORY) */}
+      {/* 4. MAIN WORKSPACE: INTERACTIVE MAP + SHELTERS & ALERT SUBSCRIPTION */}
       {/* ==================================================================== */}
       <main className="relative flex-1 overflow-hidden flex flex-col md:flex-row">
-        {activeTab === 'live' ? (
-          <>
-            {/* Interactive Leaflet Flood & Shelter Map */}
-            <div className="relative flex-1 h-[55vh] md:h-full">
-              <FloodMap
-                floodZones={mapState.flood_zones}
-                shelters={mapState.shelters}
-                sosTickets={mapState.active_sos}
-                userLocation={activeTicket ? { lat: activeTicket.lat, lng: activeTicket.lng } : null}
-                interactive={true}
-              />
+        {/* Interactive AI Flood Zone & Shelter Map */}
+        <div className="relative flex-1 h-[48vh] md:h-full">
+          <FloodMap
+            floodZones={mapState.flood_zones}
+            shelters={mapState.shelters}
+            userLocation={userCoords}
+            center={mapCenter}
+            zoom={mapZoom}
+            interactive={true}
+          />
 
-              {/* Floating Emergency Action Center (Bottom on Mobile, Top Left on Desktop) */}
-              <div className="absolute bottom-4 left-4 right-4 md:right-auto md:w-96 z-20 space-y-3 pointer-events-none">
-                
-                {/* A. SINGLE ACTIVE TICKET PROGRESSION CARD */}
-                {activeTicket ? (
-                  <div className="bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-red-200 p-4 space-y-3 pointer-events-auto animate-fade-in">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="w-3 h-3 rounded-full bg-red-600 animate-ping" />
-                        <h3 className="font-black text-xs text-red-600 uppercase tracking-wider">
-                          Distress Signal Active
-                        </h3>
-                      </div>
-                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 uppercase">
-                        {activeTicket.status}
-                      </span>
-                    </div>
+          {/* Compact Map Legend Overlay */}
+          <div className="hidden sm:flex absolute bottom-4 left-4 z-20 bg-white/95 backdrop-blur-md px-3 py-2 rounded-xl shadow-lg border border-slate-200 items-center gap-3 text-[11px] font-bold text-slate-700">
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500" /> RED
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> ORANGE
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> YELLOW
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> GREEN
+            </span>
+          </div>
+        </div>
 
-                    {/* Progress Stepper */}
-                    <div className="grid grid-cols-4 gap-1 text-center text-[10px] font-bold">
-                      {['ACTIVE', 'DISPATCHED', 'EN_ROUTE', 'ON_SCENE'].map((step, idx) => {
-                        const statusWeights = { ACTIVE: 1, DISPATCHED: 2, EN_ROUTE: 3, ON_SCENE: 4 };
-                        const currentWeight = statusWeights[activeTicket.status] || 1;
-                        const isReached = currentWeight >= idx + 1;
-                        return (
-                          <div key={step} className="flex flex-col items-center">
-                            <div
-                              className={`w-full h-1.5 rounded-full mb-1 transition-colors ${
-                                isReached ? 'bg-red-600' : 'bg-slate-200'
-                              }`}
-                            />
-                            <span className={isReached ? 'text-slate-900 font-black' : 'text-slate-400'}>
-                              {step === 'ACTIVE'
-                                ? 'Queued'
-                                : step === 'DISPATCHED'
-                                ? 'Crew'
-                                : step === 'EN_ROUTE'
-                                ? 'En Route'
-                                : 'On Scene'}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      {activeTicket.note || 'Distress signal received by Emergency Command.'}
-                    </p>
-
-                    {/* Action Controls: Update Location vs I AM SAFE */}
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        onClick={() => setIsCameraModalOpen(true)}
-                        className="py-2 px-3 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold transition-colors"
-                      >
-                        Update Signal
-                      </button>
-
-                      <button
-                        onClick={handleMarkSafe}
-                        disabled={safeResolving}
-                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-black uppercase tracking-wider shadow-md shadow-emerald-600/30 transition-all flex items-center justify-center gap-1.5"
-                      >
-                        {safeResolving ? (
-                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        ) : (
-                          <>
-                            <CheckCircle className="w-4 h-4" />
-                            <span>I Am Safe</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  /* B. NO ACTIVE TICKET: BIG RED EMERGENCY SOS TRIGGER */
-                  <button
-                    type="button"
-                    onClick={() => setIsCameraModalOpen(true)}
-                    className="w-full pointer-events-auto bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white rounded-2xl p-4 shadow-2xl shadow-red-600/40 border border-red-400/40 flex items-center justify-between group transition-all"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
-                        <Siren className="w-6 h-6 text-white animate-bounce" />
-                      </div>
-                      <div className="text-left">
-                        <span className="font-black text-base tracking-wide uppercase block">
-                          Transmit Live SOS
-                        </span>
-                        <span className="text-xs text-white/90">
-                          Enforces live camera & 3s GPS telemetry
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-6 h-6 text-white/80 group-hover:translate-x-1 transition-transform" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Sidebar / Bottom Drawer: Nearest Open Shelters */}
-            <aside className="w-full md:w-96 bg-white border-t md:border-t-0 md:border-l border-slate-200 p-4 md:p-5 overflow-y-auto flex flex-col justify-between z-10 shadow-lg">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Building2 className="w-4 h-4 text-blue-600" />
-                    <h3 className="font-bold text-sm text-slate-900">Nearest Open Shelters</h3>
-                  </div>
-                  <span className="text-[11px] font-semibold text-slate-500">Live PostGIS KNN</span>
+        {/* Right Sidebar: Subscription Card, Nearby Shelters & Mobile Helpline */}
+        <aside className="w-full md:w-[400px] bg-white border-t md:border-t-0 md:border-l border-slate-200 p-4 md:p-5 overflow-y-auto flex flex-col justify-between gap-4 z-10 shadow-lg">
+          <div className="space-y-4">
+            {/* A. OTP ALERT SUBSCRIPTION STATUS CARD */}
+            {isCitizen ? (
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  <span>✅ Subscribed to SMS &amp; Email Zone Alerts</span>
                 </div>
+                <p className="text-[11px] text-emerald-800 font-medium">
+                  Contact: <span className="font-mono font-bold">{user?.contact}</span>
+                </p>
+                <p className="text-[11px] text-emerald-700 font-mono flex items-center gap-1">
+                  <MapPin className="w-3 h-3 flex-shrink-0" />
+                  <span>
+                    Saved Zone Pin:{' '}
+                    {user?.home_lat != null && user?.home_lng != null
+                      ? `${Number(user.home_lat).toFixed(4)}, ${Number(user.home_lng).toFixed(4)}`
+                      : `${userCoords.lat.toFixed(4)}, ${userCoords.lng.toFixed(4)}`}
+                  </span>
+                </p>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 space-y-2">
+                <div className="flex items-start gap-2">
+                  <BellRing className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="text-xs font-bold text-blue-950">
+                      Get Automated Neighborhood Flood Alerts
+                    </h3>
+                    <p className="text-[11px] text-blue-800 mt-0.5">
+                      Verify your Mobile or Email via OTP to receive instant Red, Orange, and Yellow warnings within 2km of your location.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={exitPublicPortal}
+                  className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors flex items-center justify-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Verify via OTP to Subscribe</span>
+                </button>
+              </div>
+            )}
 
-                <div className="space-y-2.5">
-                  {nearestShelters.map((shelter) => (
+            {/* B. NEARBY OPEN & REGIONAL SHELTERS LIST */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-blue-600" />
+                  <h3 className="font-bold text-sm text-slate-900">Nearby Relief Shelters</h3>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">PostGIS Distance</span>
+              </div>
+
+              <div className="space-y-2.5">
+                {combinedShelters.map((shelter) => {
+                  const isOpen = shelter.status === 'OPEN' && shelter.capacity_available > 0;
+                  const occupancyPct = shelter.capacity_total > 0
+                    ? Math.round((shelter.capacity_used / shelter.capacity_total) * 100)
+                    : 0;
+
+                  return (
                     <div
                       key={shelter.id}
-                      className="p-3 rounded-xl border border-slate-200 hover:border-blue-400 bg-slate-50/60 hover:bg-white transition-all space-y-1.5"
+                      onClick={() => {
+                        setMapCenter([shelter.lat, shelter.lng]);
+                        setMapZoom(15);
+                      }}
+                      className="p-3 rounded-xl border border-slate-200 hover:border-blue-400 bg-slate-50/70 hover:bg-white transition-all cursor-pointer space-y-1.5"
                     >
-                      <div className="flex items-center justify-between">
-                        <h4 className="font-bold text-xs text-slate-900 line-clamp-1">{shelter.name}</h4>
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-bold text-xs text-slate-900 line-clamp-1">
+                          {shelter.name}
+                        </h4>
+                        <span
+                          className={`text-[10px] font-black uppercase px-2 py-0.5 rounded flex-shrink-0 ${
+                            isOpen
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {shelter.status}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-600">
+                        <span>
+                          Beds Available:{' '}
+                          <strong className={isOpen ? 'text-emerald-600' : 'text-slate-500'}>
+                            {shelter.capacity_available} / {shelter.capacity_total}
+                          </strong>
+                        </span>
+
                         {shelter.distance_meters != null && (
                           <span className="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 px-2 py-0.5 rounded">
-                            {shelter.distance_meters > 1000
+                            {shelter.distance_meters >= 1000
                               ? `${(shelter.distance_meters / 1000).toFixed(1)} km`
                               : `${Math.round(shelter.distance_meters)} m`}
                           </span>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px] text-slate-600">
-                        <span>Available Capacity:</span>
-                        <span className="font-bold text-emerald-600">
-                          {shelter.capacity_available} / {shelter.capacity_total} beds
-                        </span>
-                      </div>
-
-                      <div className="w-full bg-slate-200 rounded-full h-1">
+                      <div className="w-full bg-slate-200 rounded-full h-1.5">
                         <div
-                          className="bg-blue-600 h-1 rounded-full"
-                          style={{ width: `${(shelter.capacity_used / shelter.capacity_total) * 100}%` }}
+                          className={`${isOpen ? 'bg-blue-600' : 'bg-slate-400'} h-1.5 rounded-full`}
+                          style={{ width: `${occupancyPct}%` }}
                         />
                       </div>
                     </div>
-                  ))}
+                  );
+                })}
 
-                  {nearestShelters.length === 0 && (
-                    <div className="p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
-                      Scanning for designated open relief shelters...
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Emergency Hotline Quick Bar */}
-              <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-slate-600">
-                  <PhoneCall className="w-4 h-4 text-emerald-600" />
-                  <span className="font-semibold">National Disaster Helpline:</span>
-                </div>
-                <a
-                  href="tel:1070"
-                  className="font-mono font-black text-emerald-600 hover:underline px-2 py-1 rounded bg-emerald-50"
-                >
-                  1070 / 112
-                </a>
-              </div>
-            </aside>
-          </>
-        ) : (
-          /* ================================================================ */
-          /* TAB 2: MY SOS HISTORY (Authenticated Citizen Only) */
-          /* ================================================================ */
-          <div className="flex-1 p-4 md:p-8 overflow-y-auto max-w-4xl mx-auto w-full">
-            <div className="flex items-center justify-between mb-6">
-              <div>
-                <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-                  <History className="w-5 h-5 text-blue-600" />
-                  My Distress Signal History
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Immutable record of past emergency requests and field resolutions.
-                </p>
-              </div>
-
-              <button
-                onClick={fetchHistory}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Refresh
-              </button>
-            </div>
-
-            {loadingHistory ? (
-              <div className="p-12 text-center text-slate-400">
-                <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                <p className="text-xs">Loading distress history...</p>
-              </div>
-            ) : sosHistory.length === 0 ? (
-              <div className="p-12 text-center bg-white rounded-2xl border border-slate-200">
-                <HeartHandshake className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                <h4 className="font-bold text-sm text-slate-700">No Past Emergency Tickets</h4>
-                <p className="text-xs text-slate-400 mt-1">You have no recorded SOS tickets on file.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {sosHistory.map((ticket) => (
-                  <div
-                    key={ticket.id}
-                    className="p-4 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wider ${
-                            ticket.status === 'RESOLVED'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}
-                        >
-                          {ticket.status}
-                        </span>
-                        <span className="text-xs font-mono text-slate-400">ID: {String(ticket.id).slice(0, 8)}...</span>
-                        <span className="text-xs text-slate-400 flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          {new Date(ticket.created_at).toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="text-xs font-medium text-slate-800">{ticket.note || 'Emergency SOS report.'}</p>
-                      <p className="text-[11px] font-mono text-slate-500">
-                        GPS: {ticket.lat.toFixed(4)}, {ticket.lng.toFixed(4)} ({ticket.gps_source})
-                      </p>
-                    </div>
-
-                    {ticket.media_url && (
-                      <a
-                        href={ticket.media_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs font-bold text-blue-600 hover:underline flex-shrink-0"
-                      >
-                        View Verification Photo &rarr;
-                      </a>
-                    )}
+                {combinedShelters.length === 0 && (
+                  <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                    Loading designated evacuation shelters...
                   </div>
-                ))}
+                )}
               </div>
-            )}
+            </div>
           </div>
-        )}
-      </main>
 
-      {/* Live Camera WebRTC Modal */}
-      <LiveCameraModal
-        isOpen={isCameraModalOpen}
-        onClose={() => setIsCameraModalOpen(false)}
-        onSosSubmitted={(ticket) => {
-          setActiveTicket(ticket);
-          refreshMapData();
-        }}
-      />
+          {/* C. PERSISTENT BOTTOM EMERGENCY HELPLINE BAR */}
+          <div className="pt-3 border-t border-slate-200 grid grid-cols-2 gap-2">
+            <a
+              href="tel:1070"
+              className="py-2.5 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 transition-colors"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>📞 Helpline 1070</span>
+            </a>
+            <a
+              href="tel:112"
+              className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md transition-colors"
+            >
+              <PhoneCall className="w-3.5 h-3.5 text-red-400" />
+              <span>📞 Emergency 112</span>
+            </a>
+          </div>
+        </aside>
+      </main>
     </div>
   );
 }

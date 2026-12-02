@@ -1,13 +1,68 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from './AuthContext';
 import FloodMap from './FloodMap';
-import { Shield, AlertTriangle, Phone, Mail, Lock, KeyRound, ArrowRight, CheckCircle2, Siren, UserCheck } from 'lucide-react';
+import CitizenDashboard from '../citizen/CitizenDashboard';
+import {
+  Shield,
+  AlertTriangle,
+  Phone,
+  PhoneCall,
+  Lock,
+  KeyRound,
+  ArrowRight,
+  CheckCircle2,
+  UserCheck,
+  MapPin,
+  CloudRain,
+  BellRing,
+} from 'lucide-react';
+
+// Helper to acquire optional browser GPS coordinates without blocking login
+function captureOptionalLocation(timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        }
+      },
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
+      },
+      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 60000 }
+    );
+  });
+}
 
 export default function SlidingAuthPortal() {
-  const { loginAsCitizen, loginAsOfficial, loginAsGuest, revocationAlert } = useAuth();
+  const {
+    loginAsCitizen,
+    loginAsOfficial,
+    isPublicPortal,
+    enterPublicPortal,
+  } = useAuth();
 
   const [activeTab, setActiveTab] = useState('citizen'); // 'citizen' | 'officials'
-  const [mapState, setMapState] = useState({ flood_zones: [], shelters: [], active_sos: [] });
+  const [mapState, setMapState] = useState({ flood_zones: [], shelters: [], recent_alerts: [] });
 
   // Citizen OTP Flow States
   const [citizenContact, setCitizenContact] = useState('');
@@ -17,7 +72,7 @@ export default function SlidingAuthPortal() {
   const [citizenLoading, setCitizenLoading] = useState(false);
   const [citizenError, setCitizenError] = useState('');
 
-  // Officials Login Flow States
+  // Officials Login Flow States (ADMIN only)
   const [officialId, setOfficialId] = useState('');
   const [officialPassword, setOfficialPassword] = useState('');
   const [officialMfa, setOfficialMfa] = useState('');
@@ -33,6 +88,11 @@ export default function SlidingAuthPortal() {
       })
       .catch(() => {});
   }, []);
+
+  // If user chose zero-login public read-only portal, render CitizenDashboard
+  if (isPublicPortal) {
+    return <CitizenDashboard />;
+  }
 
   // 1. Citizen Send OTP Handler
   const handleSendOtp = async (e) => {
@@ -57,7 +117,7 @@ export default function SlidingAuthPortal() {
       setOtpSent(true);
       if (data.dev_otp) {
         setDevOtpHint(data.dev_otp);
-        setOtpCode(data.dev_otp); // Auto-fill in dev mode for zero friction
+        setOtpCode(data.dev_otp);
       }
     } catch (err) {
       setCitizenError(err.message);
@@ -66,7 +126,7 @@ export default function SlidingAuthPortal() {
     }
   };
 
-  // 2. Citizen Verify OTP Handler
+  // 2. Citizen Verify OTP Handler (captures optional GPS lat/lng for zone alert subscription)
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setCitizenError('');
@@ -77,13 +137,21 @@ export default function SlidingAuthPortal() {
     setCitizenLoading(true);
 
     try {
+      const coords = await captureOptionalLocation(2500);
+      const bodyPayload = {
+        contact: citizenContact.trim(),
+        otp_code: otpCode.trim(),
+        subscribed_alerts: true,
+      };
+      if (coords) {
+        bodyPayload.lat = coords.lat;
+        bodyPayload.lng = coords.lng;
+      }
+
       const res = await fetch('/api/v1/auth/citizen/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contact: citizenContact.trim(),
-          otp_code: otpCode.trim(),
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -97,12 +165,12 @@ export default function SlidingAuthPortal() {
     }
   };
 
-  // 3. Officials Login Handler
+  // 3. Officials Login Handler (ADM-* Admin only)
   const handleOfficialLogin = async (e) => {
     e.preventDefault();
     setOfficialError('');
     if (!officialId.trim() || !officialPassword) {
-      setOfficialError('Please supply Badge ID and access password.');
+      setOfficialError('Please supply Admin Badge ID and password.');
       return;
     }
     setOfficialLoading(true);
@@ -131,15 +199,13 @@ export default function SlidingAuthPortal() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-background">
-      {/* Full-bleed interactive background map */}
+      {/* Full-bleed interactive AI Flood Prediction & Shelter backdrop */}
       <div className="absolute inset-0 z-0">
         <FloodMap
           floodZones={mapState.flood_zones}
           shelters={mapState.shelters}
-          sosTickets={mapState.active_sos}
           interactive={true}
         />
-        {/* Subtle overlay gradient to emphasize central frosted card */}
         <div className="absolute inset-0 bg-slate-900/30 backdrop-blur-[2px] pointer-events-none" />
       </div>
 
@@ -151,30 +217,23 @@ export default function SlidingAuthPortal() {
           </div>
           <div>
             <h1 className="text-sm font-black tracking-tight text-slate-900 leading-none">RESILIO</h1>
-            <p className="text-[10px] font-semibold text-blue-600 tracking-wider uppercase">Flash Flood Platform</p>
+            <p className="text-[10px] font-semibold text-blue-600 tracking-wider uppercase">
+              Predictive Flood Resilience
+            </p>
           </div>
         </div>
 
         <div className="hidden sm:flex items-center gap-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full shadow-md text-xs font-medium text-slate-700 pointer-events-auto">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          Live PostGIS Telemetry Active
+          AI Weather Predictions & Shelter Map Live
         </div>
       </header>
 
-      {/* Revocation Alert Banner if previously kicked by admin */}
-      {revocationAlert && (
-        <div className="absolute top-16 left-4 right-4 z-30 max-w-md mx-auto bg-red-600 text-white text-xs px-4 py-3 rounded-xl shadow-xl flex items-center gap-3 animate-bounce">
-          <AlertTriangle className="w-5 h-5 flex-shrink-0" />
-          <p className="font-semibold">{revocationAlert}</p>
-        </div>
-      )}
-
       {/* Centered Frosted Glass Access Portal */}
-      <main className="relative z-10 flex items-center justify-center h-full px-4 py-8">
-        <div className="w-full max-w-md bg-white/90 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/60 p-6 sm:p-8 transition-all duration-300">
-          
+      <main className="relative z-10 flex items-center justify-center h-full px-4 py-8 overflow-y-auto">
+        <div className="w-full max-w-md bg-white/92 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/60 p-6 sm:p-8 transition-all duration-300">
           {/* Animated Sliding Pill Toggle */}
-          <div className="relative p-1 bg-slate-200/70 rounded-2xl flex items-center mb-6">
+          <div className="relative p-1 bg-slate-200/70 rounded-2xl flex items-center mb-5">
             <div
               className={`absolute top-1 bottom-1 w-[calc(50%-4px)] bg-white rounded-xl shadow-md transition-all duration-300 ease-out ${
                 activeTab === 'citizen' ? 'left-1' : 'left-[calc(50%+2px)]'
@@ -187,7 +246,7 @@ export default function SlidingAuthPortal() {
                 activeTab === 'citizen' ? 'text-blue-600' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Siren className="w-4 h-4" />
+              <BellRing className="w-4 h-4" />
               Citizen Access
             </button>
             <button
@@ -203,34 +262,48 @@ export default function SlidingAuthPortal() {
           </div>
 
           {/* ================================================================ */}
-          {/* TAB 1: CITIZEN ACCESS & GUEST SOS */}
+          {/* TAB 1: CITIZEN ACCESS (HELPLINE + PUBLIC PORTAL + OTP ALERTS) */}
           {/* ================================================================ */}
           {activeTab === 'citizen' && (
-            <div className="space-y-4">
-              {/* Zero-Login Emergency Guest SOS Callout */}
-              <button
-                type="button"
-                onClick={loginAsGuest}
-                className="w-full group relative overflow-hidden bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white rounded-2xl p-4 shadow-lg shadow-red-500/25 transition-all duration-200 text-left border border-red-400/30"
+            <div className="space-y-3.5">
+              {/* Zero-Login Action 1: Direct Emergency Helpline Call */}
+              <a
+                href="tel:1070"
+                className="w-full block bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white rounded-2xl p-3.5 shadow-lg shadow-red-500/25 transition-all duration-200 border border-red-400/30"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
-                      <Siren className="w-5 h-5 text-white animate-pulse" />
+                      <PhoneCall className="w-5 h-5 text-white animate-pulse" />
                     </div>
                     <div>
-                      <h3 className="font-black text-sm text-white tracking-wide uppercase">Emergency Guest SOS</h3>
-                      <p className="text-[11px] text-white/90">Instant one-tap report without login</p>
+                      <h3 className="font-black text-sm text-white tracking-wide uppercase">
+                        🚨 Call Disaster Helpline (1070 / 112)
+                      </h3>
+                      <p className="text-[11px] text-white/90">
+                        Immediate voice emergency rescue & dispatch
+                      </p>
                     </div>
                   </div>
-                  <ArrowRight className="w-5 h-5 text-white/80 group-hover:translate-x-1 transition-transform" />
+                  <ArrowRight className="w-5 h-5 text-white/80 flex-shrink-0" />
                 </div>
+              </a>
+
+              {/* Zero-Login Action 2: Public Read-Only Weather & Shelters Portal */}
+              <button
+                type="button"
+                onClick={enterPublicPortal}
+                className="w-full py-2.5 px-4 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2"
+              >
+                <CloudRain className="w-4 h-4" />
+                <span>View Live Weather & Nearby Shelters</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
 
-              <div className="relative flex py-2 items-center">
+              <div className="relative flex py-1.5 items-center">
                 <div className="flex-grow border-t border-slate-300" />
                 <span className="flex-shrink mx-3 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                  or sign in with OTP
+                  subscribe to zone alerts via OTP
                 </span>
                 <div className="flex-grow border-t border-slate-300" />
               </div>
@@ -261,8 +334,11 @@ export default function SlidingAuthPortal() {
                         className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
                       />
                     </div>
-                    <p className="text-[10px] text-slate-600 mt-1">
-                      Zero government IDs collected. Strict Mobile/Email OTP privacy.
+                    <p className="text-[10px] text-slate-600 mt-1 flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-blue-600 flex-shrink-0" />
+                      <span>
+                        Zero government IDs collected. Uses optional GPS to subscribe you to neighborhood flood warnings.
+                      </span>
                     </p>
                   </div>
 
@@ -331,7 +407,7 @@ export default function SlidingAuthPortal() {
                     ) : (
                       <>
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>Verify & Open Citizen Portal</span>
+                        <span>Verify & Subscribe to Alerts</span>
                       </>
                     )}
                   </button>
@@ -341,14 +417,14 @@ export default function SlidingAuthPortal() {
           )}
 
           {/* ================================================================ */}
-          {/* TAB 2: OFFICIALS LOGIN (ADM-* vs RES-*) */}
+          {/* TAB 2: OFFICIALS LOGIN (ADM-* ADMIN ONLY) */}
           {/* ================================================================ */}
           {activeTab === 'officials' && (
             <form onSubmit={handleOfficialLogin} className="space-y-3.5">
               <div className="p-2.5 bg-slate-100 rounded-xl text-xs text-slate-700">
-                <p className="font-semibold text-slate-900">Restricted Emergency Personnel Only</p>
+                <p className="font-semibold text-slate-900">Restricted Command Center Access</p>
                 <p className="text-[11px] text-slate-700 mt-0.5">
-                  Admin (<span className="font-mono font-bold">ADM-*</span>) or Rescue Lead (<span className="font-mono font-bold">RES-*</span>)
+                  Authorized Disaster Administrators (<span className="font-mono font-bold">ADM-*</span>)
                 </p>
               </div>
 
@@ -361,7 +437,7 @@ export default function SlidingAuthPortal() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Official Badge Identifier
+                  Admin Badge Identifier
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
@@ -371,7 +447,7 @@ export default function SlidingAuthPortal() {
                     type="text"
                     value={officialId}
                     onChange={(e) => setOfficialId(e.target.value)}
-                    placeholder="e.g. ADM-1001 or RES-2001"
+                    placeholder="e.g. ADM-1001"
                     className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono uppercase text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
                   />
                 </div>
@@ -425,13 +501,12 @@ export default function SlidingAuthPortal() {
                 ) : (
                   <>
                     <Shield className="w-4 h-4" />
-                    <span>Authorize Command Console</span>
+                    <span>Authorize Admin Command Center</span>
                   </>
                 )}
               </button>
             </form>
           )}
-
         </div>
       </main>
     </div>
