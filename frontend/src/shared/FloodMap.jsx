@@ -9,31 +9,30 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-// Color mapping for flood hazard zones
-const THREAT_COLORS = {
-  EVACUATE: { color: '#DC2626', fillColor: '#EF4444', fillOpacity: 0.45 },
-  WARNING: { color: '#EA580C', fillColor: '#F97316', fillOpacity: 0.4 },
-  WATCH: { color: '#D97706', fillColor: '#F59E0B', fillOpacity: 0.35 },
-  SAFE: { color: '#059669', fillColor: '#10B981', fillOpacity: 0.25 },
+// Dynamic AI flood prediction polygon colors by zone_color
+const ZONE_COLORS = {
+  RED: { color: '#DC2626', fillColor: '#EF4444', fillOpacity: 0.45, label: 'RED ALERT' },
+  ORANGE: { color: '#EA580C', fillColor: '#F97316', fillOpacity: 0.40, label: 'ORANGE WARNING' },
+  YELLOW: { color: '#D97706', fillColor: '#F59E0B', fillOpacity: 0.35, label: 'YELLOW WATCH' },
+  GREEN: { color: '#059669', fillColor: '#10B981', fillOpacity: 0.25, label: 'GREEN NORMAL' },
 };
 
 export default function FloodMap({
   floodZones = [],
   shelters = [],
-  sosTickets = [],
   userLocation = null,
   center = [13.015, 80.22],
   zoom = 12,
   interactive = true,
   className = 'w-full h-full',
   onSelectShelter = null,
+  onSelectZone = null,
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const layersRef = useRef({
     zones: null,
     shelters: null,
-    sos: null,
     user: null,
   });
 
@@ -60,7 +59,6 @@ export default function FloodMap({
 
     layersRef.current.zones = L.layerGroup().addTo(map);
     layersRef.current.shelters = L.layerGroup().addTo(map);
-    layersRef.current.sos = L.layerGroup().addTo(map);
     layersRef.current.user = L.layerGroup().addTo(map);
 
     mapInstanceRef.current = map;
@@ -71,7 +69,14 @@ export default function FloodMap({
     };
   }, []);
 
-  // Update Flood Zones GeoJSON layer
+  // Pan/zoom when center or zoom changes externally
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !center) return;
+    map.setView(center, zoom, { animate: true });
+  }, [center?.[0], center?.[1], zoom]);
+
+  // Update AI-predicted Flood Zones GeoJSON layer
   useEffect(() => {
     const map = mapInstanceRef.current;
     const group = layersRef.current.zones;
@@ -82,36 +87,46 @@ export default function FloodMap({
     floodZones.forEach((zone) => {
       if (!zone.geojson) return;
 
-      const styleConfig = THREAT_COLORS[zone.threat_level] || THREAT_COLORS.SAFE;
+      const colorKey = zone.zone_color || 'GREEN';
+      const styleConfig = ZONE_COLORS[colorKey] || ZONE_COLORS.GREEN;
+      const probPct = Math.round((zone.flood_probability || 0) * 100);
 
       const geoLayer = L.geoJSON(zone.geojson, {
         style: {
           color: styleConfig.color,
           weight: 2,
-          opacity: 0.85,
+          opacity: 0.9,
           fillColor: styleConfig.fillColor,
           fillOpacity: styleConfig.fillOpacity,
         },
       });
 
       const popupContent = `
-        <div class="p-2 min-w-[200px] font-sans">
+        <div class="p-2 min-w-[220px] font-sans">
           <div class="flex items-center justify-between gap-2 mb-1">
-            <span class="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded text-white" style="background-color: ${styleConfig.color}">
-              ${zone.threat_level}
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded text-white" style="background-color: ${styleConfig.color}">
+              ${colorKey}
             </span>
-            <span class="text-xs font-semibold text-slate-700">${zone.rainfall_mmh} mm/h</span>
+            <span class="text-xs font-semibold text-slate-700">${zone.predicted_rainfall_mmh ?? zone.rainfall_mmh ?? 0} mm/h</span>
           </div>
           <h4 class="font-bold text-slate-900 text-sm leading-tight">${zone.name}</h4>
-          <p class="text-xs text-slate-700 mt-1">Status: Geofenced Flood Catchment</p>
+          <div class="text-xs text-slate-700 mt-1.5 space-y-0.5">
+            <p>Flood Probability: <strong>${probPct}%</strong></p>
+            <p>Forecast Horizon: <strong>${zone.prediction_horizon_mins ?? 60} mins</strong></p>
+          </div>
         </div>
       `;
       geoLayer.bindPopup(popupContent);
+
+      if (onSelectZone) {
+        geoLayer.on('click', () => onSelectZone(zone));
+      }
+
       group.addLayer(geoLayer);
     });
-  }, [floodZones]);
+  }, [floodZones, onSelectZone]);
 
-  // Update Shelters Layer
+  // Update Shelters Layer (OPEN vs FULL)
   useEffect(() => {
     const map = mapInstanceRef.current;
     const group = layersRef.current.shelters;
@@ -124,7 +139,9 @@ export default function FloodMap({
 
       const isOpen = shelter.status === 'OPEN' && shelter.capacity_available > 0;
       const markerColor = isOpen ? '#2563EB' : '#64748B';
-      const badgeColor = isOpen ? 'bg-blue-600' : 'bg-slate-500';
+      const pct = shelter.capacity_total > 0
+        ? Math.round((shelter.capacity_used / shelter.capacity_total) * 100)
+        : 0;
 
       const customIcon = L.divIcon({
         className: 'shelter-custom-pin',
@@ -154,7 +171,7 @@ export default function FloodMap({
           </div>
           <h4 class="font-bold text-slate-900 text-sm">${shelter.name}</h4>
           <div class="w-full bg-slate-200 rounded-full h-1.5 mt-2">
-            <div class="${isOpen ? 'bg-blue-600' : 'bg-slate-400'} h-1.5 rounded-full" style="width: ${(shelter.capacity_used / shelter.capacity_total) * 100}%"></div>
+            <div class="${isOpen ? 'bg-blue-600' : 'bg-slate-400'} h-1.5 rounded-full" style="width: ${pct}%"></div>
           </div>
           <p class="text-xs text-slate-700 mt-1">Occupancy: ${shelter.capacity_used} / ${shelter.capacity_total}</p>
         </div>
@@ -169,49 +186,7 @@ export default function FloodMap({
     });
   }, [shelters, onSelectShelter]);
 
-  // Update SOS Tickets Layer
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    const group = layersRef.current.sos;
-    if (!map || !group) return;
-
-    group.clearLayers();
-
-    sosTickets.forEach((ticket) => {
-      if (ticket.lat == null || ticket.lng == null) return;
-
-      const sosIcon = L.divIcon({
-        className: 'sos-custom-pin',
-        html: `
-          <div class="relative flex items-center justify-center">
-            <div class="w-7 h-7 rounded-full bg-red-600 shadow-xl flex items-center justify-center text-white border-2 border-white pulsing-sos-pin">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-              </svg>
-            </div>
-          </div>
-        `,
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
-      });
-
-      const marker = L.marker([ticket.lat, ticket.lng], { icon: sosIcon });
-      const popupContent = `
-        <div class="p-2 min-w-[220px] font-sans">
-          <div class="flex items-center justify-between gap-1 mb-1">
-            <span class="text-xs font-bold px-2 py-0.5 rounded bg-red-600 text-white uppercase">${ticket.status}</span>
-            <span class="text-[10px] text-slate-700">${ticket.gps_source}</span>
-          </div>
-          <p class="text-xs text-slate-800 font-medium my-1">${ticket.note || 'Urgent distress signal reported.'}</p>
-          ${ticket.media_url ? `<a href="${ticket.media_url}" target="_blank" class="text-xs text-blue-600 hover:underline block mt-1 font-semibold">View Field Photo &rarr;</a>` : ''}
-        </div>
-      `;
-      marker.bindPopup(popupContent);
-      group.addLayer(marker);
-    });
-  }, [sosTickets]);
-
-  // Update User Location Marker
+  // Update User Home / Current Location Marker
   useEffect(() => {
     const map = mapInstanceRef.current;
     const group = layersRef.current.user;
@@ -233,7 +208,7 @@ export default function FloodMap({
       });
 
       const marker = L.marker([userLocation.lat, userLocation.lng], { icon: userIcon });
-      marker.bindPopup('<div class="p-1 text-xs font-bold text-slate-800">Your Current GPS Location</div>');
+      marker.bindPopup('<div class="p-1 text-xs font-bold text-slate-800">Your Registered Neighborhood Location</div>');
       group.addLayer(marker);
     }
   }, [userLocation]);
