@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 
 export function useLiveSocket() {
-  const { token, user, triggerRevocation } = useAuth();
+  const { token } = useAuth();
   const [isConnected, setIsConnected] = useState(false);
   const [lastEvent, setLastEvent] = useState(null);
 
@@ -12,7 +12,7 @@ export function useLiveSocket() {
   const backoffRef = useRef(1000); // 1s initial backoff
   const listenersRef = useRef(new Map());
 
-  // Subscribe to specific event type
+  // Subscribe to specific event type ('WEATHER_PREDICTION_UPDATED' | 'ZONE_ALERT_DISPATCHED')
   const subscribe = useCallback((eventType, callback) => {
     if (!listenersRef.current.has(eventType)) {
       listenersRef.current.set(eventType, new Set());
@@ -28,7 +28,6 @@ export function useLiveSocket() {
   }, []);
 
   const connect = useCallback(() => {
-    // Resolve WebSocket URL
     const envWs = import.meta.env.VITE_WS_URL;
     let wsUrl = envWs;
     if (!wsUrl || wsUrl.startsWith('/')) {
@@ -48,7 +47,6 @@ export function useLiveSocket() {
         setIsConnected(true);
         backoffRef.current = 1000;
 
-        // Periodic ping heartbeat
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
         pingIntervalRef.current = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
@@ -65,15 +63,6 @@ export function useLiveSocket() {
 
           setLastEvent(payload);
 
-          // Handle ACCESS_REVOKED kill-switch targeting current user
-          if (payload.event === 'ACCESS_REVOKED') {
-            const targetId = payload.target_user_id || payload.data?.target_user_id;
-            if (user && String(user.id) === String(targetId)) {
-              triggerRevocation('Your official session has been terminated because an Administrator revoked your access.');
-            }
-          }
-
-          // Dispatch to subscribers
           if (payload.event && listenersRef.current.has(payload.event)) {
             listenersRef.current.get(payload.event).forEach((cb) => {
               try {
@@ -84,20 +73,17 @@ export function useLiveSocket() {
             });
           }
         } catch {
-          // Non-JSON message ignore
+          // Ignore non-JSON payloads
         }
       };
 
-      ws.onclose = (event) => {
+      ws.onclose = () => {
         setIsConnected(false);
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
 
-        // Auto-reconnect with exponential backoff (capped at 15s)
-        if (event.code !== 4003) {
-          const delay = backoffRef.current;
-          backoffRef.current = Math.min(delay * 1.5, 15000);
-          reconnectTimeoutRef.current = setTimeout(connect, delay);
-        }
+        const delay = backoffRef.current;
+        backoffRef.current = Math.min(delay * 1.5, 15000);
+        reconnectTimeoutRef.current = setTimeout(connect, delay);
       };
 
       ws.onerror = () => {
@@ -107,7 +93,7 @@ export function useLiveSocket() {
       console.warn('WebSocket connection error, retrying:', err);
       reconnectTimeoutRef.current = setTimeout(connect, 3000);
     }
-  }, [token, user, triggerRevocation]);
+  }, [token]);
 
   useEffect(() => {
     connect();
