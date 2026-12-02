@@ -11,41 +11,30 @@ Specification for `/api/v1` REST endpoints and `/ws/live` real-time WebSocket ev
   - Body: `{ "contact": "+919876543210" }`
   - Returns: `{ "message": "...", "contact": "...", "dev_otp": "123456" }`
 - `POST /auth/citizen/verify-otp`
-  - Body: `{ "contact": "+919876543210", "otp_code": "123456" }`
+  - Body: `{ "contact": "+919876543210", "otp_code": "123456", "lat": 13.0152, "lng": 80.2245, "subscribed_alerts": true }` (`lat`, `lng`, `subscribed_alerts` optional)
+  - Persists `users.home_location` (SRID 4326) when coordinates are supplied.
   - Returns: `{ "access_token": "...", "token_type": "bearer", "role": "CITIZEN", "user": { ... } }`
-- `POST /auth/official/login`
+- `POST /auth/official/login` (`ADMIN` only)
   - Body: `{ "official_id": "ADM-1001", "password": "...", "mfa_code": "000000" }`
   - Returns: `{ "access_token": "...", "token_type": "bearer", "role": "ADMIN", "user": { ... } }`
 - `GET /auth/me`
   - Header: `Authorization: Bearer <token>`
-  - Returns authenticated user profile.
+  - Returns authenticated user profile including `subscribed_alerts`, `home_lat`, and `home_lng`.
 
-### SOS Lifecycle
-- `POST /sos` (Accepts JSON or multipart/form-data)
-  - Fields: `lat`, `lng`, `gps_source` (`LIVE_GPS` / `CACHED_GPS`), `session_token`, optional `note`, optional `media_file`.
-  - Behavior: Single-active-ticket enforcement. If an active ticket exists for `citizen_id` or `session_token`, updates it in-place; otherwise creates a new ticket.
-- `PATCH /sos/{id}/safe`
-  - Citizen marks emergency resolved ("I AM SAFE"). Sets `status = 'RESOLVED'`.
-- `PATCH /sos/{id}/assign` (`ADMIN` only)
-  - Body: `{ "rescue_lead_id": "<uuid>" }`
-  - Assigns Rescue Lead, sets `status = 'DISPATCHED'`, logs audit trail, and broadcasts `SOS_UPDATED`.
-- `PATCH /sos/{id}/status` (`RESCUE_LEAD` only)
-  - Body: `{ "status": "EN_ROUTE" | "ON_SCENE" | "RESCUED", "note": "..." }`
-  - Updates mission execution status and broadcasts event.
-- `GET /sos/history` (`CITIZEN` only)
-  - Returns list of past and active distress signals created by this citizen.
-
-### Map Telemetry & Administration
+### Map Telemetry & Predictive Alert Dispatch
 - `GET /map/state`
-  - Returns `{ "flood_zones": [...], "shelters": [...], "active_sos": [...] }`
+  - Returns `{ "flood_zones": [...], "shelters": [...], "recent_alerts": [...] }`
+  - Each `flood_zone` includes `zone_color`, `rainfall_mmh`, `predicted_rainfall_mmh`, `flood_probability`, `prediction_horizon_mins`, `alert_sent_at`, `updated_at`, and `geojson`.
 - `GET /shelters/nearest?lat=...&lng=...&limit=3`
-  - Computes top N nearest `OPEN` shelters with available capacity ordered by geodesic distance in meters (`<->` KNN).
-- `PATCH /admin/users/{id}/revoke` (`ADMIN` only)
-  - Sets user `status = 'REVOKED'`, writes immutable audit log, and emits live `ACCESS_REVOKED` kill-switch.
-- `PATCH /admin/zones/{id}/override` (`ADMIN` only)
-  - Manually updates hazard zone threat level (`SAFE`, `WATCH`, `WARNING`, `EVACUATE`) and broadcasts alert.
+  - Computes top N nearest `OPEN` shelters with available capacity ordered by geodesic distance in meters (`ST_Distance`).
+- `POST /admin/zones/{zone_id}/send-alert` (`ADMIN` only)
+  - Body (optional): `{ "buffer_meters": 2000.0, "custom_message": null }`
+  - Generates automated `RED`, `ORANGE`, `YELLOW`, or `GREEN` message incorporating the nearest open shelter name, queries subscribed active `CITIZEN` users via `ST_DWithin` (`2000m`), dispatches SMS/Email notifications, inserts into `zone_alert_dispatches` & `audit_logs`, updates `flood_zones.alert_sent_at`, and broadcasts `ZONE_ALERT_DISPATCHED`.
+- `PATCH /admin/zones/{zone_id}/override` (`ADMIN` only)
+  - Body: `{ "zone_color": "RED", "predicted_rainfall_mmh": 136.5, "flood_probability": 0.94, "prediction_horizon_mins": 45 }`
+  - Manually updates predicted state, writes `audit_logs`, and broadcasts `WEATHER_PREDICTION_UPDATED`.
 - `GET /admin/users` (`ADMIN` only)
-  - Lists officials and users filtered by role or status.
+  - Lists registered `ADMIN` accounts and `CITIZEN` alert subscribers (`subscribed_alerts`, `home_lat`, `home_lng`).
 - `GET /admin/audit-logs` (`ADMIN` only)
   - Retrieves append-only compliance audit trail.
 
@@ -56,23 +45,36 @@ Specification for `/api/v1` REST endpoints and `/ws/live` real-time WebSocket ev
 Connection endpoint: `ws://localhost:8000/ws/live?token=<jwt>`
 
 ### Event Schemas:
-1. `SOS_CREATED`:
+1. `WEATHER_PREDICTION_UPDATED`:
    ```json
-   { "event": "SOS_CREATED", "data": { "id": "...", "lat": 13.015, "lng": 80.22, "status": "ACTIVE", ... } }
+   {
+     "event": "WEATHER_PREDICTION_UPDATED",
+     "data": {
+       "zone_id": "...",
+       "zone_name": "...",
+       "zone_color": "ORANGE",
+       "rainfall_mmh": 74.5,
+       "predicted_rainfall_mmh": 92.0,
+       "flood_probability": 0.79,
+       "prediction_horizon_mins": 60,
+       "updated_at": "..."
+     }
+   }
    ```
-2. `SOS_UPDATED`:
+2. `ZONE_ALERT_DISPATCHED`:
    ```json
-   { "event": "SOS_UPDATED", "data": { "id": "...", "status": "DISPATCHED", "assigned_rescue_id": "...", ... } }
-   ```
-3. `SOS_RESOLVED`:
-   ```json
-   { "event": "SOS_RESOLVED", "data": { "ticket_id": "...", "citizen_id": "...", "status": "RESOLVED" } }
-   ```
-4. `WEATHER_ALERT_UPDATED`:
-   ```json
-   { "event": "WEATHER_ALERT_UPDATED", "data": { "zone_id": "...", "zone_name": "...", "threat_level": "WARNING", "rainfall_mmh": 88.0 } }
-   ```
-5. `ACCESS_REVOKED`:
-   ```json
-   { "event": "ACCESS_REVOKED", "target_user_id": "<uuid>", "data": { "target_user_id": "<uuid>" } }
+   {
+     "event": "ZONE_ALERT_DISPATCHED",
+     "data": {
+       "id": "...",
+       "zone_id": "...",
+       "zone_name": "...",
+       "zone_color": "RED",
+       "message_template": "🚨 CRITICAL FLOOD EVACUATION: ...",
+       "recipients_count": 3,
+       "nearest_shelter": "Saidapet Government Model Higher Secondary School Shelter",
+       "target_citizen_ids": ["..."],
+       "dispatched_at": "..."
+     }
+   }
    ```

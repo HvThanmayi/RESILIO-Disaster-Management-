@@ -1,41 +1,50 @@
-# 🌊 RESILIO — Integrated Flash Flood Resilience & Emergency Response Platform
+# 🌊 RESILIO — Integrated Flash Flood Resilience & AI Alert Platform
 
-**RESILIO** is a full-stack, software-driven pre- and post-disaster flash flood resilience platform. Built without physical hardware sensor dependencies, it combines live meteorological telemetry, PostGIS spatial geofencing, offline-resilient Progressive Web App (PWA) reporting, and real-time WebSocket command-and-control.
+**RESILIO** is a full-stack, software-driven pre- and post-disaster flash flood prediction and alerting platform. Built without physical hardware sensor dependencies, it combines live meteorological telemetry, a `scikit-learn` flash-flood prediction engine, PostGIS spatial geofencing, real-time WebSocket command-and-control, and direct emergency helpline actions.
 
 ---
 
 ## ✨ Key Capabilities
-- **Unified Sliding Landing Portal:** Full-screen interactive Leaflet.js flood map overlaid with a single frosted-glass card featuring a smooth toggle between **Citizen Access** (Mobile/Email OTP + Zero-Login Emergency Guest SOS) and **Officials Login** (`ADM-*` Admin vs. `RES-*` Field Rescue Lead automatic role routing).
-- **Persistent Sessions:** Authenticated users remain logged in across browser restarts until explicit sign-out or Admin access revocation.
-- **Low-Bandwidth Live SOS Engine:**
-  - Enforces live camera capture only (gallery uploads disabled).
-  - Compresses media client-side via HTML5 Canvas and applies a 3-second GPS lock fallback.
-  - Queues offline reports in **IndexedDB** and auto-syncs when connectivity returns.
-  - Prevents queue spam via single-active-ticket enforcement and provides a one-tap **`I AM SAFE`** resolution button.
-- **Real-Time Command & Field Operations:**
-  - Bi-directional WebSocket sync between Citizen SOS pins, Admin Command Center, and Field Rescue Lead consoles.
-  - Automated OpenWeatherMap rainfall threshold alerts (`WATCH`, `WARNING`, `EVACUATE`) mapped onto PostGIS hazard polygons.
-  - Strict RBAC user management with immutable audit logs and instant revocation alerts.
+- **AI Weather Prediction Engine (`scikit-learn`):** Continuously evaluates meteorological/hydrological telemetry (`rainfall_mmh`, `rainfall_3h_cum_mm`, `pressure_drop_hpa`, `humidity_pct`, `wind_gust_kmh`, `elevation_risk_factor`) to classify PostGIS `flood_zones` into **`GREEN`**, **`YELLOW`**, **`ORANGE`**, and **`RED`** risk levels with `flood_probability`, `predicted_rainfall_mmh`, and `prediction_horizon_mins`.
+- **Zero-Manual-Work Admin Alert Console:** Admins review live AI-predicted zone cards alongside an interactive Leaflet hazard map and click a single **`Send Zone Alert`** button to automatically dispatch color-coded `RED`, `ORANGE`, and `YELLOW` warnings to nearby OTP-verified citizens (`ST_DWithin` within 2 km of `users.home_location`) via WebSocket banners, SMS, and Email.
+- **Streamlined Citizen Portal & Direct Helpline:**
+  - **Unified Sliding Landing Portal:** Interactive Leaflet map backdrop overlaid with a frosted-glass card toggling between **Citizen Access** and **Officials Login** (`ADM-*`).
+  - **Zero-Login Public Access & Helpline:** Visitors can call **`1070 / 112`** in one tap (`tel:`) or open the public **Live Weather & Nearby Shelters** portal immediately without logging in.
+  - **Optional OTP Alert Subscription:** Citizens can verify via Mobile Number or Email + OTP (capturing optional GPS `lat`/`lng`) to subscribe to automated neighborhood flood alerts.
+  - **Live Shelter Availability:** Displays nearest `OPEN` and `FULL` shelters via PostGIS `ST_Distance` / `<->` KNN with live bed occupancy bars.
 
 ---
 
 ## 🏗️ Repository Structure
 ```text
 RESILIO-Disaster-Management-/
-├── .gitignore                   # Secret, dependency & upload exclusions
+├── .gitignore                   # Secret, dependency & build exclusions
 ├── docker-compose.yml           # PostgreSQL 16 + PostGIS local container
 ├── README.md                    # Project overview & quickstart
 ├── RULEBOOK.md                  # Security, RBAC & engineering guardrails
 ├── ARCHITECTURE_AND_PLAN.md     # System blueprint & schema contracts
+├── render.yaml                  # Free-tier Render deployment blueprint
 ├── shared/
 │   └── api_contracts.md         # Locked REST & WebSocket payloads
+├── scripts/
+│   └── test_contracts.mjs       # Automated cross-module contract & security suite
 ├── database/                    # Module 1: PostgreSQL + PostGIS schemas & seeds
-├── backend/                     # Module 2: FastAPI, WebSockets, Auth & Weather Worker
+│   ├── 01_init_postgis.sql
+│   ├── 02_seed_zones_shelters.sql
+│   └── 03_spatial_queries.sql
+├── backend/                     # Module 2: FastAPI, scikit-learn AI, WebSockets & Auth
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   ├── .env.example
+│   └── app/
 └── frontend/                    # React + Vite + Tailwind + Leaflet PWA
+    ├── vercel.json
+    ├── package.json
+    ├── .env.example
     └── src/
-        ├── shared/              # AuthContext, WebSocket Client, Map Core, Sliding Login
-        ├── citizen/             # Module 3: Citizen Dashboard, Live Camera, Offline Outbox
-        └── officials/           # Module 4: Admin Command Center & Rescue Lead Console
+        ├── shared/              # AuthContext, useLiveSocket, FloodMap, SlidingAuthPortal
+        ├── citizen/             # Module 3: CitizenDashboard (Public + OTP Subscribers)
+        └── officials/           # Module 4: AdminDashboard, RbacManagementTab, AuditLogTab
 ```
 
 ---
@@ -56,7 +65,7 @@ psql -U postgres -d resilio -f 02_seed_zones_shelters.sql
 psql -U postgres -d resilio -f 03_spatial_queries.sql
 ```
 
-### 2. Backend (FastAPI + WebSockets)
+### 2. Backend (FastAPI + scikit-learn + WebSockets)
 ```bash
 cd backend
 cp .env.example .env
@@ -81,16 +90,15 @@ npm run dev
 
 ## 🔑 Pre-Seeded Test Credentials
 
-- **Default Official Password:** `ResilioPass@2026`
-- **Default Official MFA Code:** `000000`
+- **Default Admin Password:** `ResilioPass@2026`
+- **Default Admin MFA Code:** `000000`
 - **Default Citizen OTP (Dev Mode):** `123456`
 
 | Account | Role | ID / Contact | Notes |
 | :--- | :--- | :--- | :--- |
-| **Admin 1** | `ADMIN` | `ADM-1001` | Full command center, dispatch & RBAC revocation |
+| **Admin 1** | `ADMIN` | `ADM-1001` | AI Threat Console, one-click zone alerts, subscribers & audit logs |
 | **Admin 2** | `ADMIN` | `ADM-1002` | Command center operations |
-| **Rescue Lead 1** | `RESCUE_LEAD` | `RES-2001` | Field console (`EN_ROUTE` $\rightarrow$ `ON_SCENE` $\rightarrow$ `RESCUED`) |
-| **Rescue Lead 2** | `RESCUE_LEAD` | `RES-2002` | Field console operations |
-| **Rescue Lead 3** | `RESCUE_LEAD` | `RES-2003` | Field console operations |
-| **Citizen Demo** | `CITIZEN` | `+919876543210` | Citizen PWA with past distress signal history |
-| **Guest SOS** | `GUEST_SOS` | *One-Tap Button* | Zero-login single active SOS & nearest shelters |
+| **Citizen 1** | `CITIZEN` | `+919876543210` | Subscribed in `RED` Adyar River Lower Basin |
+| **Citizen 2** | `CITIZEN` | `citizen.deepa@example.com` | Subscribed within 2km buffer of `RED` zone |
+| **Citizen 3** | `CITIZEN` | `+919876543212` | Subscribed in `ORANGE` Velachery zone |
+| **Public Visitor** | *(No Login)* | *Zero-Login Button* | Live AI forecasts, nearest open shelters & `1070 / 112` helpline |
