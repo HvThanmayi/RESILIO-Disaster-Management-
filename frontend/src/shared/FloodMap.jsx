@@ -48,13 +48,13 @@ export default function FloodMap({
       scrollWheelZoom: interactive,
       doubleClickZoom: interactive,
       touchZoom: interactive,
-      attributionControl: false,
+      attributionControl: true,
     });
 
-    // Light CartoDB Positron tiles for high-contrast emergency typography
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    // Standard OpenStreetMap tiles (no API key required)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      subdomains: 'abcd',
+      attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map);
 
     layersRef.current.zones = L.layerGroup().addTo(map);
@@ -208,7 +208,7 @@ export default function FloodMap({
       });
 
       const marker = L.marker([userLocation.lat, userLocation.lng], { icon: userIcon });
-      marker.bindPopup('<div class="p-1 text-xs font-bold text-slate-800">Your Registered Neighborhood Location</div>');
+      marker.bindPopup('<div class="p-1 text-xs font-bold text-slate-800">Your Live GPS Location</div>');
       group.addLayer(marker);
     }
   }, [userLocation]);

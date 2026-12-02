@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 import FloodMap from './FloodMap';
 import CitizenDashboard from '../citizen/CitizenDashboard';
@@ -15,40 +15,54 @@ import {
   MapPin,
   CloudRain,
   BellRing,
+  LocateFixed,
 } from 'lucide-react';
 
-// Helper to acquire optional browser GPS coordinates without blocking login
-function captureOptionalLocation(timeoutMs = 2500) {
+const GEOLOCATION_OPTIONS = {
+  enableHighAccuracy: true,
+  timeout: 10000,
+  maximumAge: 0,
+};
+
+function formatGeoError(err) {
+  if (!err) return 'Unable to determine your live GPS location.';
+  if (err.code === 1) {
+    return 'Location permission denied. Allow browser location access and click "📍 Locate Me" to center on your position.';
+  }
+  if (err.code === 2) {
+    return 'GPS position unavailable right now. Click "📍 Locate Me" to retry.';
+  }
+  if (err.code === 3) {
+    return 'GPS lock timed out after 10s. Click "📍 Locate Me" to try again.';
+  }
+  return err.message || 'Unable to acquire live GPS coordinates.';
+}
+
+// Acquire live browser GPS coordinates with high accuracy
+function getLiveBrowserLocation() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) {
-      resolve(null);
+      resolve({
+        coords: null,
+        error: 'Browser geolocation is not supported on this device.',
+      });
       return;
     }
 
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    }, timeoutMs);
-
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        }
+        resolve({
+          coords: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+          error: null,
+        });
       },
-      () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(null);
-        }
+      (err) => {
+        resolve({
+          coords: null,
+          error: formatGeoError(err),
+        });
       },
-      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 60000 }
+      GEOLOCATION_OPTIONS
     );
   });
 }
@@ -63,6 +77,11 @@ export default function SlidingAuthPortal() {
 
   const [activeTab, setActiveTab] = useState('citizen'); // 'citizen' | 'officials'
   const [mapState, setMapState] = useState({ flood_zones: [], shelters: [], recent_alerts: [] });
+
+  // Live Browser GPS State
+  const [userLocation, setUserLocation] = useState(null);
+  const [locating, setLocating] = useState(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState('');
 
   // Citizen OTP Flow States
   const [citizenContact, setCitizenContact] = useState('');
@@ -79,7 +98,21 @@ export default function SlidingAuthPortal() {
   const [officialLoading, setOfficialLoading] = useState(false);
   const [officialError, setOfficialError] = useState('');
 
-  // Fetch initial background map state
+  const handleLocateMe = useCallback(async () => {
+    setLocating(true);
+    setGpsStatusMsg('');
+    const { coords, error } = await getLiveBrowserLocation();
+    if (coords) {
+      setUserLocation(coords);
+      setGpsStatusMsg('');
+    } else if (error) {
+      setGpsStatusMsg(error);
+    }
+    setLocating(false);
+    return coords;
+  }, []);
+
+  // Fetch initial background map state and request live GPS location
   useEffect(() => {
     fetch('/api/v1/map/state')
       .then((res) => (res.ok ? res.json() : null))
@@ -87,7 +120,9 @@ export default function SlidingAuthPortal() {
         if (data) setMapState(data);
       })
       .catch(() => {});
-  }, []);
+
+    handleLocateMe();
+  }, [handleLocateMe]);
 
   // If user chose zero-login public read-only portal, render CitizenDashboard
   if (isPublicPortal) {
@@ -126,7 +161,7 @@ export default function SlidingAuthPortal() {
     }
   };
 
-  // 2. Citizen Verify OTP Handler (captures optional GPS lat/lng for zone alert subscription)
+  // 2. Citizen Verify OTP Handler (captures live high-accuracy GPS lat/lng for alert subscription)
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setCitizenError('');
@@ -137,15 +172,23 @@ export default function SlidingAuthPortal() {
     setCitizenLoading(true);
 
     try {
-      const coords = await captureOptionalLocation(2500);
+      const { coords, error } = await getLiveBrowserLocation();
+      const resolvedCoords = coords || userLocation;
+      if (coords) {
+        setUserLocation(coords);
+        setGpsStatusMsg('');
+      } else if (error) {
+        setGpsStatusMsg(error);
+      }
+
       const bodyPayload = {
         contact: citizenContact.trim(),
         otp_code: otpCode.trim(),
         subscribed_alerts: true,
       };
-      if (coords) {
-        bodyPayload.lat = coords.lat;
-        bodyPayload.lng = coords.lng;
+      if (resolvedCoords) {
+        bodyPayload.lat = resolvedCoords.lat;
+        bodyPayload.lng = resolvedCoords.lng;
       }
 
       const res = await fetch('/api/v1/auth/citizen/verify-otp', {
@@ -204,13 +247,16 @@ export default function SlidingAuthPortal() {
         <FloodMap
           floodZones={mapState.flood_zones}
           shelters={mapState.shelters}
+          userLocation={userLocation}
+          center={userLocation ? [userLocation.lat, userLocation.lng] : [13.015, 80.22]}
+          zoom={userLocation ? 14 : 12}
           interactive={true}
         />
-        <div className="absolute inset-0 bg-slate-900/30 backdrop-blur-[2px] pointer-events-none" />
+        <div className="absolute inset-0 bg-slate-900/25 backdrop-blur-[1px] pointer-events-none" />
       </div>
 
       {/* Top Emergency Platform Header */}
-      <header className="absolute top-4 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
+      <header className="absolute top-4 left-4 right-4 z-20 flex items-center justify-between gap-2 pointer-events-none">
         <div className="flex items-center gap-2 bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-xl shadow-lg border border-slate-200/80 pointer-events-auto">
           <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-black text-lg">
             R
@@ -223,11 +269,33 @@ export default function SlidingAuthPortal() {
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full shadow-md text-xs font-medium text-slate-700 pointer-events-auto">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          AI Weather Predictions & Shelter Map Live
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            type="button"
+            onClick={handleLocateMe}
+            disabled={locating}
+            className="flex items-center gap-1.5 bg-white/95 hover:bg-white backdrop-blur-md px-3 py-1.5 rounded-full shadow-md border border-slate-200 text-xs font-bold text-blue-700 transition-colors disabled:opacity-60"
+          >
+            <LocateFixed className={`w-3.5 h-3.5 ${locating ? 'animate-spin' : ''}`} />
+            <span>{locating ? 'Locating...' : '📍 Locate Me'}</span>
+          </button>
+
+          <div className="hidden sm:flex items-center gap-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full shadow-md text-xs font-medium text-slate-700">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            {userLocation
+              ? `Live GPS: ${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}`
+              : 'AI Weather Predictions & Shelter Map Live'}
+          </div>
         </div>
       </header>
+
+      {/* Geolocation Error / Permission Guidance Banner */}
+      {gpsStatusMsg && (
+        <div className="absolute top-16 left-4 right-4 z-20 max-w-md mx-auto bg-amber-50/95 border border-amber-300 text-amber-950 text-xs px-3.5 py-2 rounded-xl shadow-lg flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+          <span className="font-medium">{gpsStatusMsg}</span>
+        </div>
+      )}
 
       {/* Centered Frosted Glass Access Portal */}
       <main className="relative z-10 flex items-center justify-center h-full px-4 py-8 overflow-y-auto">
@@ -337,7 +405,9 @@ export default function SlidingAuthPortal() {
                     <p className="text-[10px] text-slate-600 mt-1 flex items-center gap-1">
                       <MapPin className="w-3 h-3 text-blue-600 flex-shrink-0" />
                       <span>
-                        Zero government IDs collected. Uses optional GPS to subscribe you to neighborhood flood warnings.
+                        {userLocation
+                          ? `Live GPS locked (${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}) for neighborhood alerts.`
+                          : 'Zero government IDs collected. Uses live browser GPS to subscribe you to neighborhood flood warnings.'}
                       </span>
                     </p>
                   </div>
