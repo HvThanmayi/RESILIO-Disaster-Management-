@@ -208,6 +208,33 @@ export default function SlidingAuthPortal() {
     }
   };
 
+  // 2b. Demo Auto-Fill (Citizen)
+  const handleDemoFillCitizen = async () => {
+    const demoContact = '+919876543210';
+    setCitizenError('');
+    setCitizenContact(demoContact);
+    setCitizenLoading(true);
+
+    try {
+      const res = await fetch('/api/v1/auth/citizen/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contact: demoContact }),
+      });
+      const data = await res.json();
+      const validOtp = (res.ok && data?.dev_otp) ? data.dev_otp : '123456';
+      setDevOtpHint(validOtp);
+      setOtpCode(validOtp);
+      setOtpSent(true);
+    } catch {
+      setDevOtpHint('123456');
+      setOtpCode('123456');
+      setOtpSent(true);
+    } finally {
+      setCitizenLoading(false);
+    }
+  };
+
   // 3. Officials Login Handler (ADM-* Admin only)
   const handleOfficialLogin = async (e) => {
     e.preventDefault();
@@ -238,6 +265,14 @@ export default function SlidingAuthPortal() {
     } finally {
       setOfficialLoading(false);
     }
+  };
+
+  // 3b. Demo Auto-Fill (Admin)
+  const handleDemoFillAdmin = () => {
+    setOfficialError('');
+    setOfficialId('ADM-1001');
+    setOfficialPassword('ResilioPass@2026');
+    setOfficialMfa('000000');
   };
 
   return (
@@ -376,6 +411,17 @@ export default function SlidingAuthPortal() {
                 <div className="flex-grow border-t border-slate-300" />
               </div>
 
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleDemoFillCitizen}
+                  disabled={citizenLoading}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-bold transition-colors disabled:opacity-60"
+                >
+                  <span>⚡ Demo Auto-Fill (Citizen)</span>
+                </button>
+              </div>
+
               {citizenError && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -491,11 +537,20 @@ export default function SlidingAuthPortal() {
           {/* ================================================================ */}
           {activeTab === 'officials' && (
             <form onSubmit={handleOfficialLogin} className="space-y-3.5">
-              <div className="p-2.5 bg-slate-100 rounded-xl text-xs text-slate-700">
-                <p className="font-semibold text-slate-900">Restricted Command Center Access</p>
-                <p className="text-[11px] text-slate-700 mt-0.5">
-                  Authorized Disaster Administrators (<span className="font-mono font-bold">ADM-*</span>)
-                </p>
+              <div className="p-2.5 bg-slate-100 rounded-xl text-xs text-slate-700 flex items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-slate-900">Restricted Command Center Access</p>
+                  <p className="text-[11px] text-slate-700 mt-0.5">
+                    Authorized Disaster Administrators (<span className="font-mono font-bold">ADM-*</span>)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDemoFillAdmin}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-bold transition-colors flex-shrink-0"
+                >
+                  <span>⚡ Demo Auto-Fill (Admin)</span>
+                </button>
               </div>
 
               {officialError && (
