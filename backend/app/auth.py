@@ -160,6 +160,12 @@ def generate_and_store_otp(
         )
 
     otp_code = f"{secrets.randbelow(1_000_000):06d}"
+    
+    # Development convenience: fixed codes, never active in production.
+    if settings.ENVIRONMENT.lower() == "development":
+        fixed = settings.DEV_MFA_CODE if purpose == "admin" else settings.DEV_OTP_CODE
+        if fixed:
+            otp_code = fixed
 
     _OTP_CACHE[cache_key] = {
         "otp_hash": _hash_otp(
@@ -176,14 +182,11 @@ def generate_and_store_otp(
         "attempts": 0,
     }
 
-    # Development delivery mechanism.
-    # Later this gets replaced with SMS/email without changing verification.
-    logger.info(
-        "OTP generated for %s [%s]. Development delivery code: %s",
-        identifier,
-        purpose,
-        otp_code,
-    )
+      # TODO: replace with a real SMS/email provider call.
+    if settings.ENVIRONMENT.lower() == "development":
+        logger.info("OTP for %s [%s]: %s", identifier, purpose, otp_code)
+    else:
+        logger.info("OTP generated for %s [%s]", identifier, purpose)
 
     return otp_code
 
