@@ -1,3 +1,36 @@
+"""Pydantic schemas for request/response serialization and validation."""
+
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models import (
+    ShelterStatus,
+    UserRole,
+    UserStatus,
+    ZoneColor,
+)
+
+
+# ==============================================================================
+# USER & AUTH SCHEMAS
+# ==============================================================================
+
+class UserOut(BaseModel):
+    id: uuid.UUID
+    role: UserRole
+    official_id: Optional[str] = None
+    contact: str
+    status: UserStatus
+    subscribed_alerts: bool = True
+    home_lat: Optional[float] = None
+    home_lng: Optional[float] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class CitizenSendOtpRequest(BaseModel):
     contact: str = Field(
         ...,
@@ -60,6 +93,19 @@ class OfficialVerifyOtpRequest(BaseModel):
         max_length=6,
         pattern=r"^\d{6}$",
     )
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    role: str
+    user: UserOut
+
+
+class UserRevokeResponse(BaseModel):
+    message: str
+    target_user_id: uuid.UUID
+    status: UserStatus
 
 
 # ==============================================================================
