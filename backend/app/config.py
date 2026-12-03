@@ -20,9 +20,9 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours persistent session
 
     # OTP & MFA
-    DEV_OTP_CODE: str = "123456"
-    DEV_MFA_CODE: str = "000000"
     OTP_EXPIRY_MINUTES: int = 5
+    OTP_MAX_ATTEMPTS: int = 5
+    OTP_RESEND_COOLDOWN_SECONDS: int = 30
 
     # OpenWeatherMap & Predictive AI Worker
     OPENWEATHER_API_KEY: str = ""
