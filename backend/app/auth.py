@@ -1,6 +1,9 @@
-"""Authentication, JWT token lifecycle, password hashing, and RBAC dependency injectors."""
+"""Authentication, JWT token lifecycle, password hashing, OTP and RBAC."""
 
+import hashlib
+import hmac
 import logging
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
@@ -18,22 +21,22 @@ from app.models import User, UserRole, UserStatus
 
 logger = logging.getLogger("resilio.auth")
 
-# HTTP Bearer scheme
 security = HTTPBearer(auto_error=False)
 
-# In-memory transient OTP cache: { contact: {"code": "...", "expires_at": datetime} }
-# In a distributed multi-node production deployment, replace with Redis
-_OTP_CACHE: Dict[str, Dict[str, any]] = {}
+# Temporary single-server OTP storage.
+# Replace with Redis/database storage when running multiple backend instances.
+_OTP_CACHE: Dict[str, Dict[str, object]] = {}
 
 
 # ==============================================================================
-# PASSWORD & HASHING HELPERS (Direct bcrypt for Python 3.12 / bcrypt 5.x)
+# PASSWORD & HASHING
 # ==============================================================================
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verifies a plaintext password against a stored bcrypt hash safely."""
+    """Verify a plaintext password against a bcrypt hash."""
     if not plain_password or not hashed_password:
         return False
+
     try:
         return bcrypt.checkpw(
             plain_password.encode("utf-8"),
@@ -45,13 +48,16 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def get_password_hash(password: str) -> str:
-    """Generates a bcrypt hash (12 rounds) for a plaintext password."""
+    """Generate a bcrypt password hash."""
     salt = bcrypt.gensalt(rounds=12)
-    return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+    return bcrypt.hashpw(
+        password.encode("utf-8"),
+        salt,
+    ).decode("utf-8")
 
 
 # ==============================================================================
-# JWT TOKEN LIFECYCLE
+# JWT
 # ==============================================================================
 
 def create_access_token(
@@ -60,32 +66,37 @@ def create_access_token(
     user_id: Optional[str] = None,
     expires_delta: Optional[timedelta] = None,
 ) -> str:
-    """Creates a signed JWT access token containing subject, role, and user_id."""
+    """Create a signed JWT access token."""
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
-        expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        expire = datetime.now(timezone.utc) + timedelta(
+            minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
+        )
 
-    to_encode = {
+    payload = {
         "sub": subject,
         "role": role,
         "user_id": user_id,
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
-    encoded_jwt = jwt.encode(to_encode, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
-    return encoded_jwt
+
+    return jwt.encode(
+        payload,
+        settings.JWT_SECRET,
+        algorithm=settings.JWT_ALGORITHM,
+    )
 
 
 def decode_access_token(token: str) -> dict:
-    """Decodes and validates JWT signature and expiry."""
+    """Decode and validate a JWT."""
     try:
-        payload = jwt.decode(
+        return jwt.decode(
             token,
             settings.JWT_SECRET,
             algorithms=[settings.JWT_ALGORITHM],
         )
-        return payload
     except JWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -95,45 +106,142 @@ def decode_access_token(token: str) -> dict:
 
 
 # ==============================================================================
-# OTP LIFECYCLE (Time-Bound with Dev Fallback)
+# OTP
 # ==============================================================================
 
-def generate_and_store_otp(contact: str) -> str:
-    """Generates a time-bound 6-digit OTP code and caches it with TTL."""
-    # If in development or demo mode, use configured dev code or random
-    otp_code = settings.DEV_OTP_CODE if settings.ENVIRONMENT == "development" else str(uuid.uuid4().int)[:6]
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.OTP_EXPIRY_MINUTES)
-    
-    _OTP_CACHE[contact] = {
-        "code": otp_code,
-        "expires_at": expires_at,
+def _otp_cache_key(purpose: str, identifier: str) -> str:
+    return f"{purpose}:{identifier.strip().lower()}"
+
+
+def _hash_otp(
+    purpose: str,
+    identifier: str,
+    code: str,
+) -> str:
+    """
+    Hash OTP using a server secret.
+
+    The plaintext OTP is never stored in the cache.
+    """
+    message = (
+        f"{purpose}:{identifier.strip().lower()}:{code}"
+    ).encode("utf-8")
+
+    return hmac.new(
+        settings.JWT_SECRET.encode("utf-8"),
+        message,
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def generate_and_store_otp(
+    identifier: str,
+    purpose: str = "citizen",
+    force: bool = False,
+) -> str:
+    """
+    Generate a random 6-digit OTP and store only its hash.
+
+    The returned plaintext is intended only for the delivery layer.
+    """
+    cache_key = _otp_cache_key(purpose, identifier)
+    now = datetime.now(timezone.utc)
+
+    existing = _OTP_CACHE.get(cache_key)
+
+    if (
+        existing
+        and not force
+        and now < existing["resend_available_at"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Please wait before requesting another OTP.",
+        )
+
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+
+    _OTP_CACHE[cache_key] = {
+        "otp_hash": _hash_otp(
+            purpose,
+            identifier,
+            otp_code,
+        ),
+        "expires_at": now + timedelta(
+            minutes=settings.OTP_EXPIRY_MINUTES
+        ),
+        "resend_available_at": now + timedelta(
+            seconds=settings.OTP_RESEND_COOLDOWN_SECONDS
+        ),
+        "attempts": 0,
     }
+
+    # Development delivery mechanism.
+    # Later this gets replaced with SMS/email without changing verification.
+    logger.info(
+        "OTP generated for %s [%s]. Development delivery code: %s",
+        identifier,
+        purpose,
+        otp_code,
+    )
+
     return otp_code
 
 
-def verify_stored_otp(contact: str, code: str) -> bool:
-    """Verifies candidate OTP code against cache, checking expiry and dev fallback."""
-    # Allow developer master code in development mode
-    if settings.ENVIRONMENT == "development" and code == settings.DEV_OTP_CODE:
-        return True
+def verify_stored_otp(
+    identifier: str,
+    code: str,
+    purpose: str = "citizen",
+) -> bool:
+    """
+    Verify an OTP.
 
-    entry = _OTP_CACHE.get(contact)
+    Rules:
+    - expires after configured TTL
+    - maximum failed attempts
+    - successful OTP is immediately consumed
+    - OTP cannot be reused
+    """
+    cache_key = _otp_cache_key(purpose, identifier)
+    entry = _OTP_CACHE.get(cache_key)
+
     if not entry:
         return False
 
-    if datetime.now(timezone.utc) > entry["expires_at"]:
-        _OTP_CACHE.pop(contact, None)
+    now = datetime.now(timezone.utc)
+
+    if now > entry["expires_at"]:
+        _OTP_CACHE.pop(cache_key, None)
         return False
 
-    if entry["code"] == code:
-        _OTP_CACHE.pop(contact, None)  # One-time use
+    entry["attempts"] += 1
+
+    if entry["attempts"] > settings.OTP_MAX_ATTEMPTS:
+        _OTP_CACHE.pop(cache_key, None)
+        return False
+
+    candidate_hash = _hash_otp(
+        purpose,
+        identifier,
+        code.strip(),
+    )
+
+    if hmac.compare_digest(
+        candidate_hash,
+        entry["otp_hash"],
+    ):
+        # One-time use.
+        _OTP_CACHE.pop(cache_key, None)
         return True
+
+    if entry["attempts"] >= settings.OTP_MAX_ATTEMPTS:
+        _OTP_CACHE.pop(cache_key, None)
 
     return False
 
 
 # ==============================================================================
-# RBAC & USER DEPENDENCY INJECTORS
+# RBAC
 # ==============================================================================
 
 async def get_current_user(
@@ -141,9 +249,7 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """
-    Extracts JWT from Authorization Bearer header, validates claims,
-    and performs a live database lookup to ensure the account is ACTIVE.
-    Revoked accounts fail immediately with HTTP 403 Forbidden.
+    Extract JWT, validate it and perform a live database lookup.
     """
     if not credentials:
         raise HTTPException(
@@ -153,6 +259,7 @@ async def get_current_user(
         )
 
     payload = decode_access_token(credentials.credentials)
+
     user_id_str = payload.get("user_id")
     subject = payload.get("sub")
 
@@ -162,8 +269,8 @@ async def get_current_user(
             detail="Token payload is missing user identifiers",
         )
 
-    # Database query for live user record
     stmt = select(User)
+
     if user_id_str:
         try:
             user_uuid = uuid.UUID(user_id_str)
@@ -182,7 +289,6 @@ async def get_current_user(
             detail="User account no longer exists in system",
         )
 
-    # Strict Live Revocation Check
     if user.status != UserStatus.ACTIVE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -196,9 +302,10 @@ async def get_optional_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     db: AsyncSession = Depends(get_db),
 ) -> Optional[User]:
-    """Optional user dependency for endpoints allowing both authenticated Citizens and Guest sessions."""
+    """Optional authentication dependency."""
     if not credentials:
         return None
+
     try:
         return await get_current_user(credentials, db)
     except HTTPException:
@@ -206,12 +313,21 @@ async def get_optional_current_user(
 
 
 def require_role(*allowed_roles: UserRole):
-    """Factory creating an endpoint dependency that enforces specified UserRole(s)."""
-    async def role_checker(current_user: User = Depends(get_current_user)) -> User:
+    """Create a dependency enforcing specific roles."""
+
+    async def role_checker(
+        current_user: User = Depends(get_current_user),
+    ) -> User:
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Operation not permitted. Required role: {[r.value for r in allowed_roles]} (current: {current_user.role.value})",
+                detail=(
+                    f"Operation not permitted. Required role: "
+                    f"{[r.value for r in allowed_roles]} "
+                    f"(current: {current_user.role.value})"
+                ),
             )
+
         return current_user
+
     return role_checker
