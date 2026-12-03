@@ -76,12 +76,12 @@ class User(Base):
     audit_actions = relationship(
         "AuditLog",
         back_populates="actor",
-        lazy="selectin",
+         lazy="noload",
     )
     dispatched_alerts = relationship(
         "ZoneAlertDispatch",
         back_populates="triggered_by_user",
-        lazy="selectin",
+         lazy="noload",
     )
 
 
@@ -112,7 +112,8 @@ class FloodZone(Base):
     alert_dispatches = relationship(
         "ZoneAlertDispatch",
         back_populates="zone",
-        lazy="selectin",
+         lazy="noload",
+    
     )
 
 
