@@ -92,7 +92,7 @@ export default function CitizenDashboard() {
     if (user?.home_lat != null && user?.home_lng != null) {
       return [Number(user.home_lat), Number(user.home_lng)];
     }
-    return [13.015, 80.22];
+    return [12.9716, 77.5946];
   });
   const [mapZoom, setMapZoom] = useState(() =>
     user?.home_lat != null && user?.home_lng != null ? 14 : 12
@@ -104,7 +104,7 @@ export default function CitizenDashboard() {
   // Active AI Prediction Summary
   const [aiForecast, setAiForecast] = useState({
     zone_color: 'YELLOW',
-    zone_name: 'Cooum Urban Channel Corridor',
+    zone_name: 'Hebbal Stormwater Catchment',
     predicted_rainfall_mmh: 48.5,
     flood_probability: 0.46,
     prediction_horizon_mins: 90,
@@ -199,8 +199,8 @@ export default function CitizenDashboard() {
 
   useEffect(() => {
     refreshMapData();
-    const lookupLat = userLocation?.lat ?? 13.015;
-    const lookupLng = userLocation?.lng ?? 80.22;
+    const lookupLat = userLocation?.lat ?? 12.9716;
+    const lookupLng = userLocation?.lng ?? 77.5946;
     fetchNearestShelters(lookupLat, lookupLng);
   }, [refreshMapData, fetchNearestShelters, userLocation?.lat, userLocation?.lng]);
 
@@ -367,7 +367,7 @@ export default function CitizenDashboard() {
             type="button"
             onClick={() => {
               refreshMapData();
-              fetchNearestShelters(userLocation?.lat ?? 13.015, userLocation?.lng ?? 80.22);
+              fetchNearestShelters(userLocation?.lat ?? 12.9716, userLocation?.lng ?? 77.5946);
             }}
             className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors"
             title="Refresh telemetry"

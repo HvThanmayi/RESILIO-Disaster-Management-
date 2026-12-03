@@ -21,7 +21,7 @@ export default function FloodMap({
   floodZones = [],
   shelters = [],
   userLocation = null,
-  center = [13.015, 80.22],
+  center = [12.9716, 77.5946],
   zoom = 12,
   interactive = true,
   className = 'w-full h-full',

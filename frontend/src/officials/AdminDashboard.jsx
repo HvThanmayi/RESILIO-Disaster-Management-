@@ -74,7 +74,7 @@ export default function AdminDashboard() {
   const [mapState, setMapState] = useState({ flood_zones: [], shelters: [], recent_alerts: [] });
   const [subscribedCitizenCount, setSubscribedCitizenCount] = useState(0);
   const [selectedZoneId, setSelectedZoneId] = useState(null);
-  const [mapCenter, setMapCenter] = useState([13.015, 80.22]);
+  const [mapCenter, setMapCenter] = useState([12.9716, 77.5946]);
   const [mapZoom, setMapZoom] = useState(12);
   const [loadingMap, setLoadingMap] = useState(false);
 
@@ -183,9 +183,17 @@ export default function AdminDashboard() {
         body: JSON.stringify({ buffer_meters: 2000 }),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
       if (!res.ok) {
-        throw new Error(data.detail || 'Alert dispatch failed.');
+        throw new Error(data?.detail || rawText || `Alert dispatch failed (HTTP ${res.status}).`);
       }
 
       const dispatch = data.dispatch;

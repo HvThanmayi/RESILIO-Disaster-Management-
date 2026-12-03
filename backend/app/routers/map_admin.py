@@ -35,6 +35,7 @@ from app.models import (
     ZoneColor,
 )
 from app.schemas import (
+    AlertDispatchRequest,
     AuditLogOut,
     FloodZoneOut,
     MapStateResponse,
@@ -273,30 +274,14 @@ async def get_nearest_shelters(
 # 3. POST /admin/zones/{zone_id}/send-alert (One-Click Spatial Alert Dispatch)
 # ==============================================================================
 
-@router.post(
-    "/admin/zones/{zone_id}/send-alert",
-    response_model=SendZoneAlertResponse,
-    summary="Admin triggers one-click predictive flood alert to nearby subscribed citizens",
-)
-async def send_zone_alert(
+async def _execute_send_zone_alert(
     zone_id: uuid.UUID,
-    payload: Optional[ZoneAlertDispatchRequest] = Body(default=None),
-    current_admin: User = Depends(require_role(UserRole.ADMIN)),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    ADMIN only:
-      1. Builds distinct automated alert copy based on `zone_color` (RED/ORANGE/YELLOW/GREEN)
-         and nearest open shelter to the zone centroid.
-      2. Queries OTP-registered citizens via `ST_DWithin` on `users.home_location` within
-         `buffer_meters` (default 2000m) where `subscribed_alerts = True`.
-      3. Dispatches SMS/Email notifications, inserts records in `zone_alert_dispatches`
-         and `audit_logs`, updates `flood_zones.alert_sent_at`, and broadcasts
-         `ZONE_ALERT_DISPATCHED` via WebSocket.
-    """
-    buffer_meters = payload.buffer_meters if payload else 2000.0
-    custom_message = payload.custom_message if payload else None
-
+    buffer_meters: float,
+    custom_message: Optional[str],
+    current_admin: User,
+    db: AsyncSession,
+) -> SendZoneAlertResponse:
+    """Shared implementation for spatial zone alert dispatch and WebSocket broadcast."""
     centroid = ST_Centroid(FloodZone.geom)
     zone_stmt = select(
         FloodZone,
@@ -332,16 +317,22 @@ async def send_zone_alert(
     message = build_alert_message(zone, nearest_shelter_name, custom_message)
 
     # Spatial query targeting subscribed active citizens within buffer_meters using ST_DWithin
-    citizens_stmt = select(User).where(
-        User.role == UserRole.CITIZEN,
-        User.status == UserStatus.ACTIVE,
-        User.subscribed_alerts.is_(True),
-        User.home_location.is_not(None),
-        ST_DWithin(
-            cast(User.home_location, Geography),
-            cast(zone.geom, Geography),
-            buffer_meters,
-        ),
+    # Join FloodZone column expression directly so PostGIS evaluates native polygon geometry
+    # instead of serializing a WKBElement parameter through ST_GeogFromText.
+    citizens_stmt = (
+        select(User)
+        .join(FloodZone, FloodZone.id == zone.id)
+        .where(
+            User.role == UserRole.CITIZEN,
+            User.status == UserStatus.ACTIVE,
+            User.subscribed_alerts.is_(True),
+            User.home_location.is_not(None),
+            ST_DWithin(
+                cast(User.home_location, Geography),
+                cast(FloodZone.geom, Geography),
+                buffer_meters,
+            ),
+        )
     )
     target_citizens = list((await db.execute(citizens_stmt)).scalars().all())
     notified_contacts = dispatch_sms_and_email_notifications(target_citizens, zone, message)
@@ -399,6 +390,56 @@ async def send_zone_alert(
         dispatch=dispatch_out,
         nearest_shelter=nearest_shelter_name,
         notified_contacts=notified_contacts,
+    )
+
+
+@router.post(
+    "/admin/zones/{zone_id}/send-alert",
+    response_model=SendZoneAlertResponse,
+    summary="Admin triggers one-click predictive flood alert to nearby subscribed citizens",
+)
+async def send_zone_alert(
+    zone_id: uuid.UUID,
+    payload: Optional[ZoneAlertDispatchRequest] = Body(default=None),
+    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    ADMIN only:
+      1. Builds distinct automated alert copy based on `zone_color` (RED/ORANGE/YELLOW/GREEN)
+         and nearest open shelter to the zone centroid.
+      2. Queries OTP-registered citizens via `ST_DWithin` on `users.home_location` within
+         `buffer_meters` (default 2000m) where `subscribed_alerts = True`.
+      3. Dispatches SMS/Email notifications, inserts records in `zone_alert_dispatches`
+         and `audit_logs`, updates `flood_zones.alert_sent_at`, and broadcasts
+         `ZONE_ALERT_DISPATCHED` via WebSocket.
+    """
+    return await _execute_send_zone_alert(
+        zone_id=zone_id,
+        buffer_meters=payload.buffer_meters if payload else 2000.0,
+        custom_message=payload.custom_message if payload else None,
+        current_admin=current_admin,
+        db=db,
+    )
+
+
+@router.post(
+    "/alerts/dispatch",
+    response_model=SendZoneAlertResponse,
+    summary="Dispatch predictive flood zone alert to subscribed nearby citizens (Admin only)",
+)
+async def dispatch_alert(
+    payload: AlertDispatchRequest,
+    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """ADMIN only: Convenience dispatch endpoint accepting `zone_id` in the request body."""
+    return await _execute_send_zone_alert(
+        zone_id=payload.zone_id,
+        buffer_meters=payload.buffer_meters,
+        custom_message=payload.custom_message,
+        current_admin=current_admin,
+        db=db,
     )
 
 

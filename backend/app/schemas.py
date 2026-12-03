@@ -60,3 +60,92 @@ class OfficialVerifyOtpRequest(BaseModel):
         max_length=6,
         pattern=r"^\d{6}$",
     )
+
+
+# ==============================================================================
+# MAP, AI WEATHER PREDICTION & ALERT DISPATCH SCHEMAS
+# ==============================================================================
+
+class ZoneOverrideRequest(BaseModel):
+    zone_color: ZoneColor
+    predicted_rainfall_mmh: Optional[float] = Field(None, ge=0.0)
+    flood_probability: Optional[float] = Field(None, ge=0.0, le=1.0)
+    prediction_horizon_mins: Optional[int] = Field(None, gt=0)
+
+
+class FloodZoneOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    zone_color: ZoneColor
+    rainfall_mmh: float
+    predicted_rainfall_mmh: float
+    flood_probability: float
+    prediction_horizon_mins: int
+    alert_sent_at: Optional[datetime] = None
+    updated_at: datetime
+    geojson: Dict[str, Any]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ShelterOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    capacity_total: int
+    capacity_used: int
+    capacity_available: int
+    status: ShelterStatus
+    lat: float
+    lng: float
+    distance_meters: Optional[float] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ZoneAlertDispatchRequest(BaseModel):
+    buffer_meters: float = Field(default=2000.0, ge=100.0, le=50000.0)
+    custom_message: Optional[str] = None
+
+
+class AlertDispatchRequest(ZoneAlertDispatchRequest):
+    zone_id: uuid.UUID
+
+
+class ZoneAlertDispatchOut(BaseModel):
+    id: uuid.UUID
+    zone_id: uuid.UUID
+    zone_name: Optional[str] = None
+    zone_color: ZoneColor
+    message_template: str
+    recipients_count: int
+    triggered_by: uuid.UUID
+    dispatched_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SendZoneAlertResponse(BaseModel):
+    dispatch: ZoneAlertDispatchOut
+    nearest_shelter: Optional[str] = None
+    notified_contacts: List[str] = []
+
+
+class MapStateResponse(BaseModel):
+    flood_zones: List[FloodZoneOut]
+    shelters: List[ShelterOut]
+    recent_alerts: List[ZoneAlertDispatchOut]
+
+
+# ==============================================================================
+# AUDIT LOG SCHEMAS
+# ==============================================================================
+
+class AuditLogOut(BaseModel):
+    id: uuid.UUID
+    actor_id: Optional[uuid.UUID] = None
+    actor_role: UserRole
+    action: str
+    target_id: str
+    timestamp: datetime
+
+    model_config = ConfigDict(from_attributes=True)

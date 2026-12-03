@@ -52,10 +52,10 @@ BEGIN
         home_location = EXCLUDED.home_location,
         subscribed_alerts = EXCLUDED.subscribed_alerts;
 
-    -- B. Seed 5 CITIZEN Accounts with home_location coordinates inside/near flood polygons
+    -- B. Seed 5 CITIZEN Accounts with home_location coordinates inside/near Bengaluru flood polygons
     INSERT INTO users (id, role, official_id, contact, password_hash, status, home_location, subscribed_alerts)
     VALUES
-        -- Citizen 1: Inside Adyar River Lower Basin (RED zone)
+        -- Citizen 1: Inside Bellandur Lake Basin (RED zone)
         (
             '33333333-3333-4333-8333-333333333001',
             'CITIZEN',
@@ -63,10 +63,10 @@ BEGIN
             '+919876543210',
             NULL,
             'ACTIVE',
-            ST_GeomFromText('POINT(80.2245 13.0152)', 4326),
+            ST_GeomFromText('POINT(77.6680 12.9380)', 4326),
             TRUE
         ),
-        -- Citizen 2: ~500m north of Adyar River Lower Basin (within 2km buffer of RED zone)
+        -- Citizen 2: ~1.1km west of Bellandur Lake Basin (within 2km buffer of RED zone)
         (
             '33333333-3333-4333-8333-333333333002',
             'CITIZEN',
@@ -74,10 +74,10 @@ BEGIN
             'citizen.deepa@example.com',
             NULL,
             'ACTIVE',
-            ST_GeomFromText('POINT(80.2180 13.0350)', 4326),
+            ST_GeomFromText('POINT(77.6460 12.9420)', 4326),
             TRUE
         ),
-        -- Citizen 3: Inside Velachery Lowland Depression Zone (ORANGE zone)
+        -- Citizen 3: Inside Koramangala 4th Block Valley (ORANGE zone)
         (
             '33333333-3333-4333-8333-333333333003',
             'CITIZEN',
@@ -85,10 +85,10 @@ BEGIN
             '+919876543212',
             NULL,
             'ACTIVE',
-            ST_GeomFromText('POINT(80.2190 12.9810)', 4326),
+            ST_GeomFromText('POINT(77.6250 12.9360)', 4326),
             TRUE
         ),
-        -- Citizen 4: Inside Cooum Urban Channel Corridor (YELLOW zone)
+        -- Citizen 4: Inside Hebbal Stormwater Catchment (YELLOW zone)
         (
             '33333333-3333-4333-8333-333333333004',
             'CITIZEN',
@@ -96,10 +96,10 @@ BEGIN
             'arjun.mehta@example.com',
             NULL,
             'ACTIVE',
-            ST_GeomFromText('POINT(80.2510 13.0760)', 4326),
+            ST_GeomFromText('POINT(77.5870 13.0450)', 4326),
             TRUE
         ),
-        -- Citizen 5: Inside Guindy - Alandur Elevated Ridge (GREEN zone, ~1.2km from RED zone)
+        -- Citizen 5: Inside Varthur Tank Overflow Zone (GREEN zone)
         (
             '33333333-3333-4333-8333-333333333005',
             'CITIZEN',
@@ -107,7 +107,7 @@ BEGIN
             '+919876543214',
             NULL,
             'ACTIVE',
-            ST_GeomFromText('POINT(80.1910 13.0060)', 4326),
+            ST_GeomFromText('POINT(77.7390 12.9420)', 4326),
             TRUE
         )
     ON CONFLICT (contact) DO UPDATE
@@ -122,7 +122,7 @@ END $$;
 -- ----------------------------------------------------------------------------
 -- 2. SEED FLOOD HAZARD ZONES (Polygons in SRID 4326 + AI Predictions)
 -- ----------------------------------------------------------------------------
--- Geospatial Reference: Urban flash-flood basins across Chennai/Cooum/Adyar estuary
+-- Geospatial Reference: Bengaluru lake basins, stormwater drains, and valley corridors
 -- Coordinates format: POLYGON((lon lat, lon lat, lon lat, ...))
 
 INSERT INTO flood_zones (
@@ -137,77 +137,77 @@ INSERT INTO flood_zones (
     alert_sent_at
 )
 VALUES
-    -- Zone 1: Critical predicted river overflow corridor (RED)
+    -- Zone 1: Critical predicted lake overflow basin (RED)
     (
         '44444444-4444-4444-8444-444444444001',
-        'Adyar River Lower Basin (Saidapet - Kotturpuram)',
+        'Bellandur Lake Basin (Agara - Bellandur)',
         'RED',
         118.0,
         136.5,
         0.94,
         60,
         ST_GeomFromText(
-            'POLYGON((80.2100 13.0080, 80.2450 13.0120, 80.2520 13.0280, 80.2230 13.0310, 80.2020 13.0190, 80.2100 13.0080))',
+            'POLYGON((77.6520 12.9280, 77.6840 12.9310, 77.6880 12.9470, 77.6620 12.9500, 77.6480 12.9390, 77.6520 12.9280))',
             4326
         ),
         NOW() - INTERVAL '15 minutes'
     ),
-    -- Zone 2: Severe urban depression bowl subject to lake overflow (ORANGE)
+    -- Zone 2: Severe urban valley subject to stormwater overflow (ORANGE)
     (
         '44444444-4444-4444-8444-444444444002',
-        'Velachery Lowland Depression Zone',
+        'Koramangala 4th Block Valley',
         'ORANGE',
         74.5,
         92.0,
         0.79,
         60,
         ST_GeomFromText(
-            'POLYGON((80.2050 12.9650, 80.2320 12.9680, 80.2380 12.9920, 80.2120 12.9960, 80.1980 12.9780, 80.2050 12.9650))',
+            'POLYGON((77.6140 12.9260, 77.6360 12.9280, 77.6400 12.9440, 77.6190 12.9470, 77.6100 12.9350, 77.6140 12.9260))',
             4326
         ),
         NOW() - INTERVAL '30 minutes'
     ),
-    -- Zone 3: Wetland catchment receiving heavy storm runoff (ORANGE)
+    -- Zone 3: Major junction lowland receiving heavy runoff (ORANGE)
     (
         '44444444-4444-4444-8444-444444444003',
-        'Pallikaranai Marsh Catchment Basin',
+        'Silk Board Junction Lowland',
         'ORANGE',
         66.2,
         81.4,
         0.71,
         90,
         ST_GeomFromText(
-            'POLYGON((80.1950 12.9150, 80.2300 12.9180, 80.2350 12.9550, 80.2010 12.9520, 80.1900 12.9320, 80.1950 12.9150))',
+            'POLYGON((77.6100 12.9090, 77.6320 12.9110, 77.6350 12.9240, 77.6140 12.9250, 77.6060 12.9160, 77.6100 12.9090))',
             4326
         ),
         NULL
     ),
-    -- Zone 4: Central water corridor under elevated monitoring (YELLOW)
+    -- Zone 4: North Bengaluru lake catchment under elevated watch (YELLOW)
     (
         '44444444-4444-4444-8444-444444444004',
-        'Cooum Urban Channel Corridor (Chetpet - Chintadripet)',
+        'Hebbal Stormwater Catchment',
         'YELLOW',
         34.0,
         48.5,
         0.46,
         120,
         ST_GeomFromText(
-            'POLYGON((80.2300 13.0650, 80.2780 13.0710, 80.2820 13.0880, 80.2410 13.0840, 80.2220 13.0720, 80.2300 13.0650))',
+            'POLYGON((77.5750 13.0350, 77.5990 13.0380, 77.6030 13.0530, 77.5800 13.0550, 77.5710 13.0440, 77.5750 13.0350))',
             4326
         ),
         NULL
     ),
-    -- Zone 5: Elevated ridge with functioning stormwater drainage (GREEN)
+    -- Zone 5: Eastern tank catchment with controlled outflow (GREEN)
     (
         '44444444-4444-4444-8444-444444444005',
-        'Guindy - Alandur Elevated Ridge Catchment',
+        'Varthur Tank Overflow Zone',
         'GREEN',
         8.5,
         12.0,
         0.11,
         180,
         ST_GeomFromText(
-            'POLYGON((80.1750 12.9950, 80.2080 12.9980, 80.2100 13.0180, 80.1820 13.0150, 80.1690 13.0040, 80.1750 12.9950))',
+            'POLYGON((77.7280 12.9320, 77.7510 12.9350, 77.7540 12.9510, 77.7330 12.9530, 77.7250 12.9420, 77.7280 12.9320))',
             4326
         ),
         NULL
@@ -227,63 +227,63 @@ SET name = EXCLUDED.name,
 -- 3. SEED EMERGENCY SHELTERS (Points in SRID 4326)
 -- ----------------------------------------------------------------------------
 -- Points format: POINT(lon lat)
--- Mix of OPEN shelters with available capacity and FULL shelters.
+-- Mix of OPEN shelters with available capacity and FULL shelters across Bengaluru.
 
 INSERT INTO shelters (id, name, capacity_total, capacity_used, status, location)
 VALUES
-    -- Shelter 1: Near Adyar / Saidapet basin (OPEN)
+    -- Shelter 1: Near HSR Layout / Bellandur (OPEN)
     (
         '55555555-5555-4555-8555-555555555001',
-        'Saidapet Government Model Higher Secondary School Shelter',
+        'HSR Layout Sector 2 Govt School Relief Camp',
         450,
         275,
         'OPEN',
-        ST_GeomFromText('POINT(80.2215 13.0185)', 4326)
+        ST_GeomFromText('POINT(77.6410 12.9180)', 4326)
     ),
-    -- Shelter 2: Large regional sports facility (OPEN)
+    -- Shelter 2: Large Koramangala sports facility (OPEN)
     (
         '55555555-5555-4555-8555-555555555002',
-        'Guindy Indoor Stadium Regional Evacuation Hub',
+        'Koramangala Indoor Stadium Regional Evacuation Hub',
         1200,
         410,
         'OPEN',
-        ST_GeomFromText('POINT(80.2110 13.0075)', 4326)
+        ST_GeomFromText('POINT(77.6195 12.9385)', 4326)
     ),
-    -- Shelter 3: University campus auditorium (OPEN)
+    -- Shelter 3: Central Bengaluru indoor stadium (OPEN)
     (
         '55555555-5555-4555-8555-555555555003',
-        'Anna University Disaster Transit Relief Camp',
+        'Kanteerava Indoor Stadium Central Relief Camp',
         850,
         340,
         'OPEN',
-        ST_GeomFromText('POINT(80.2355 13.0110)', 4326)
+        ST_GeomFromText('POINT(77.5935 12.9698)', 4326)
     ),
-    -- Shelter 4: Velachery local center at maximum capacity (FULL)
+    -- Shelter 4: BTM Layout local center at maximum capacity (FULL)
     (
         '55555555-5555-4555-8555-555555555004',
-        'Velachery Community Disaster Relief Hall',
+        'BTM Layout Community Disaster Relief Hall',
         600,
         600,
         'FULL',
-        ST_GeomFromText('POINT(80.2180 12.9790)', 4326)
+        ST_GeomFromText('POINT(77.6105 12.9165)', 4326)
     ),
-    -- Shelter 5: Cyclone shelter near Kotturpuram at capacity (FULL)
+    -- Shelter 5: Bellandur lakefront shelter at capacity (FULL)
     (
         '55555555-5555-4555-8555-555555555005',
-        'Kotturpuram Multi-Purpose Cyclone Shelter',
+        'Bellandur Lakefront Multi-Purpose Emergency Shelter',
         500,
         500,
         'FULL',
-        ST_GeomFromText('POINT(80.2440 13.0210)', 4326)
+        ST_GeomFromText('POINT(77.6710 12.9275)', 4326)
     ),
-    -- Shelter 6: Coastal / Mylapore high-capacity relief center (OPEN)
+    -- Shelter 6: Indiranagar high-capacity relief center (OPEN)
     (
         '55555555-5555-4555-8555-555555555006',
-        'Mylapore Santhome Community Emergency Refuge',
+        'Indiranagar BDA Complex Emergency Refuge',
         750,
         160,
         'OPEN',
-        ST_GeomFromText('POINT(80.2610 13.0360)', 4326)
+        ST_GeomFromText('POINT(77.6408 12.9784)', 4326)
     )
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
@@ -310,8 +310,8 @@ VALUES
         '66666666-6666-4666-8666-666666666001',
         '44444444-4444-4444-8444-444444444001',
         'RED',
-        'RED ALERT: Adyar River Lower Basin projected to exceed flood stage within 60 mins (136.5 mm/h). Evacuate to Saidapet Govt Model School or Guindy Indoor Stadium immediately.',
-        3,
+        'RED ALERT: Bellandur Lake Basin projected to exceed flood stage within 60 mins (136.5 mm/h). Evacuate to HSR Layout Sector 2 Govt School Relief Camp or Koramangala Indoor Stadium immediately.',
+        2,
         '11111111-1111-4111-8111-111111111001',
         NOW() - INTERVAL '15 minutes'
     ),
@@ -319,12 +319,18 @@ VALUES
         '66666666-6666-4666-8666-666666666002',
         '44444444-4444-4444-8444-444444444002',
         'ORANGE',
-        'ORANGE ALERT: Heavy rainfall predicted (92.0 mm/h) across Velachery Lowland Depression Zone. Move valuables to upper floors and prepare for evacuation.',
+        'ORANGE ALERT: Heavy rainfall predicted (92.0 mm/h) across Koramangala 4th Block Valley. Move valuables to upper floors and prepare for evacuation.',
         1,
         '11111111-1111-4111-8111-111111111001',
         NOW() - INTERVAL '30 minutes'
     )
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (id) DO UPDATE
+SET zone_id = EXCLUDED.zone_id,
+    zone_color = EXCLUDED.zone_color,
+    message_template = EXCLUDED.message_template,
+    recipients_count = EXCLUDED.recipients_count,
+    triggered_by = EXCLUDED.triggered_by,
+    dispatched_at = EXCLUDED.dispatched_at;
 
 INSERT INTO audit_logs (id, actor_id, actor_role, action, target_id)
 VALUES

@@ -299,15 +299,15 @@ SELECT
 -- ----------------------------------------------------------------------------
 -- 5. VERIFICATION TESTS (SAMPLE INVOCATIONS)
 -- ----------------------------------------------------------------------------
--- Test 1: Coordinate in Saidapet/Adyar River Corridor (lat=13.0152, lng=80.2245)
--- Expected: Detects 'Adyar River Lower Basin (Saidapet - Kotturpuram)' with zone_color 'RED'
-SELECT * FROM fn_detect_flood_zone(13.0152, 80.2245);
+-- Test 1: Coordinate in Bellandur Lake Basin (lat=12.9380, lng=77.6680)
+-- Expected: Detects 'Bellandur Lake Basin (Agara - Bellandur)' with zone_color 'RED'
+SELECT * FROM fn_detect_flood_zone(12.9380, 77.6680);
 
--- Test 2: Nearest Open Shelters from Saidapet Coordinate
+-- Test 2: Nearest Open Shelters from Bellandur Coordinate
 -- Expected: Top 3 shelters ordered by distance in meters (excluding FULL shelters)
-SELECT * FROM fn_find_nearest_open_shelters(13.0152, 80.2245, 3);
+SELECT * FROM fn_find_nearest_open_shelters(12.9380, 77.6680, 3);
 
--- Test 3: Subscribed Citizens within 2000m of Adyar River Lower Basin (RED zone)
+-- Test 3: Subscribed Citizens within 2000m of Bellandur Lake Basin (RED zone)
 SELECT * FROM fn_get_citizens_in_alert_zone('44444444-4444-4444-8444-444444444001', 2000);
 
 COMMIT;

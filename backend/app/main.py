@@ -74,13 +74,38 @@ app.add_middleware(
 # ==============================================================================
 @app.exception_handler(SQLAlchemyError)
 async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
-    """Returns structured JSON 503/500 when database operations fail."""
-    logger.error("Database error on %s %s: %s", request.method, request.url.path, exc)
+    """Logs the exact SQLAlchemy exception and returns structured JSON (503 for connectivity, 500 for query errors)."""
+    logger.exception("Database error on %s %s: %s", request.method, request.url.path, exc)
+    root_exc = getattr(exc, "orig", None) or getattr(exc, "__cause__", None) or exc
+    detail_msg = str(root_exc).strip() or str(exc)
+
+    conn_indicators = (
+        "connection refused",
+        "could not connect",
+        "timeout",
+        "winerror 1225",
+        "connection does not exist",
+        "connection was closed",
+        "password authentication failed",
+    )
+    is_connectivity_error = isinstance(root_exc, OSError) or any(
+        marker in detail_msg.lower() for marker in conn_indicators
+    )
+
+    if is_connectivity_error:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": (
+                    f"Database connection unavailable ({detail_msg}). "
+                    "Ensure PostgreSQL + PostGIS is running on port 5432 and matches backend/.env."
+                )
+            },
+        )
+
     return JSONResponse(
-        status_code=503,
-        content={
-            "detail": "Database service unavailable. Ensure PostgreSQL + PostGIS is running on port 5432 (e.g. 'docker compose up -d')."
-        },
+        status_code=500,
+        content={"detail": f"Database query error: {detail_msg}"},
     )
 
 

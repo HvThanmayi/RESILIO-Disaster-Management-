@@ -410,7 +410,7 @@ export default function SlidingAuthPortal() {
           center={
             userLocation
               ? [userLocation.lat, userLocation.lng]
-              : [13.015, 80.22]
+              : [12.9716, 77.5946]
           }
           zoom={userLocation ? 14 : 12}
           interactive={true}
