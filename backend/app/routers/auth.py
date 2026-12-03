@@ -23,11 +23,12 @@ from app.schemas import (
     CitizenSendOtpRequest,
     CitizenSendOtpResponse,
     CitizenVerifyOtpRequest,
-    OfficialLoginRequest,
+    OfficialSendOtpRequest,
+    OfficialSendOtpResponse,
+    OfficialVerifyOtpRequest,
     TokenResponse,
     UserOut,
 )
-
 router = APIRouter(prefix="/auth", tags=["Authentication & RBAC"])
 
 
@@ -60,9 +61,7 @@ async def send_citizen_otp(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Sends a 6-digit OTP code to the provided contact (mobile number or email).
-    If the contact does not exist in the database, automatically provisions an active
-    CITIZEN account. Returns dev_otp when in development mode for zero-friction testing.
+   The OTP is generated server-side and delivered through the configured delivery layer.
     """
     contact = payload.contact.strip()
     if not contact:
@@ -97,11 +96,11 @@ async def send_citizen_otp(
 
     otp_code = generate_and_store_otp(contact)
 
-    return CitizenSendOtpResponse(
-        message=f"OTP successfully dispatched to {contact}",
-        contact=contact,
-        dev_otp=otp_code if settings.DEBUG else None,
-    )
+ return CitizenSendOtpResponse(
+    message=f"OTP successfully dispatched to {contact}",
+    contact=contact,
+    expires_in_seconds=settings.OTP_EXPIRY_MINUTES * 60,
+)
 
 
 @router.post(
@@ -179,24 +178,24 @@ async def verify_citizen_otp(
 
 
 # ==============================================================================
-# ADMIN AUTHENTICATION (ADM-* Badges Only)
+# ADMIN AUTHENTICATION (ADM-* Badge + Password + OTP)
 # ==============================================================================
 
 @router.post(
-    "/official/login",
-    response_model=TokenResponse,
-    summary="Authenticate Administrator (ADM-*) via Badge ID, Password & MFA",
+    "/official/send-otp",
+    response_model=OfficialSendOtpResponse,
+    summary="Validate administrator password and dispatch MFA OTP",
 )
-async def official_login(
-    payload: OfficialLoginRequest,
+async def send_official_otp(
+    payload: OfficialSendOtpRequest,
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Validates Admin badge ID (e.g. ADM-1001), bcrypt password hash, and 6-digit MFA code.
-    Enforces strict ADMIN role and live ACTIVE status. Returns role-scoped JWT.
+    Validates the administrator badge ID and password.
+    If valid, generates a time-bound OTP for the administrator's
+    registered contact.
     """
     badge_id = payload.official_id.strip().upper()
-    password = payload.password
 
     stmt = select(User).where(User.official_id == badge_id)
     result = await db.execute(stmt)
@@ -214,25 +213,64 @@ async def official_login(
             detail="Access denied: This administrator account is inactive",
         )
 
-    if not verify_password(password, user.password_hash or ""):
+    if not verify_password(payload.password, user.password_hash or ""):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid administrator badge ID or credentials",
         )
 
-    mfa_code = payload.mfa_code.strip() if payload.mfa_code else "000000"
-    if settings.ENVIRONMENT == "production":
-        if mfa_code != settings.DEV_MFA_CODE and len(mfa_code) != 6:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid Multi-Factor Authentication (MFA) code",
-            )
-    else:
-        if mfa_code != settings.DEV_MFA_CODE and len(mfa_code) < 6:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid MFA code format (expected 6 digits)",
-            )
+    generate_and_store_otp(
+        user.contact,
+        purpose="admin",
+    )
+
+    return OfficialSendOtpResponse(
+        message="Verification code dispatched to the registered administrator contact.",
+        official_id=badge_id,
+        expires_in_seconds=settings.OTP_EXPIRY_MINUTES * 60,
+    )
+
+
+@router.post(
+    "/official/verify-otp",
+    response_model=TokenResponse,
+    summary="Verify administrator MFA OTP and return JWT",
+)
+async def verify_official_otp(
+    payload: OfficialVerifyOtpRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Verifies the administrator's time-bound OTP and returns
+    a role-scoped JWT.
+    """
+    badge_id = payload.official_id.strip().upper()
+
+    stmt = select(User).where(User.official_id == badge_id)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+
+    if not user or user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid administrator authentication request",
+        )
+
+    if user.status != UserStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: This administrator account is inactive",
+        )
+
+    if not verify_stored_otp(
+        user.contact,
+        payload.otp_code.strip(),
+        purpose="admin",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired MFA verification code. Please request a fresh code.",
+        )
 
     access_token = create_access_token(
         subject=user.contact,
