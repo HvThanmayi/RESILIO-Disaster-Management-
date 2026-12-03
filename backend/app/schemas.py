@@ -1,35 +1,17 @@
-"""Pydantic schemas for request/response serialization and validation."""
+"""Pydantic request/response schemas for the RESILIO API."""
 
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models import (
-    ShelterStatus,
-    UserRole,
-    UserStatus,
-    ZoneColor,
-)
+from app.models import ShelterStatus, UserRole, UserStatus, ZoneColor
 
 
 # ==============================================================================
-# USER & AUTH SCHEMAS
+# AUTH
 # ==============================================================================
-
-class UserOut(BaseModel):
-    id: uuid.UUID
-    role: UserRole
-    official_id: Optional[str] = None
-    contact: str
-    status: UserStatus
-    subscribed_alerts: bool = True
-    home_lat: Optional[float] = None
-    home_lng: Optional[float] = None
-    created_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
-
 
 class CitizenSendOtpRequest(BaseModel):
     contact: str = Field(
@@ -46,34 +28,15 @@ class CitizenSendOtpResponse(BaseModel):
 
 class CitizenVerifyOtpRequest(BaseModel):
     contact: str
-    otp_code: str = Field(
-        ...,
-        min_length=6,
-        max_length=6,
-        pattern=r"^\d{6}$",
-    )
-    lat: Optional[float] = Field(
-        None,
-        ge=-90.0,
-        le=90.0,
-    )
-    lng: Optional[float] = Field(
-        None,
-        ge=-180.0,
-        le=180.0,
-    )
+    otp_code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+    lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(None, ge=-180.0, le=180.0)
     subscribed_alerts: Optional[bool] = Field(default=True)
 
 
 class OfficialSendOtpRequest(BaseModel):
-    official_id: str = Field(
-        ...,
-        description="Official badge ID, e.g. ADM-1001",
-    )
-    password: str = Field(
-        ...,
-        min_length=6,
-    )
+    official_id: str = Field(..., description="Official badge ID, e.g. ADM-1001")
+    password: str = Field(..., min_length=6)
 
 
 class OfficialSendOtpResponse(BaseModel):
@@ -83,16 +46,22 @@ class OfficialSendOtpResponse(BaseModel):
 
 
 class OfficialVerifyOtpRequest(BaseModel):
-    official_id: str = Field(
-        ...,
-        description="Official badge ID, e.g. ADM-1001",
-    )
-    otp_code: str = Field(
-        ...,
-        min_length=6,
-        max_length=6,
-        pattern=r"^\d{6}$",
-    )
+    official_id: str = Field(..., description="Official badge ID, e.g. ADM-1001")
+    otp_code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    role: UserRole
+    official_id: Optional[str] = None
+    contact: str
+    status: UserStatus
+    subscribed_alerts: bool
+    home_lat: Optional[float] = None
+    home_lng: Optional[float] = None
+    created_at: datetime
 
 
 class TokenResponse(BaseModel):
@@ -102,24 +71,13 @@ class TokenResponse(BaseModel):
     user: UserOut
 
 
-class UserRevokeResponse(BaseModel):
-    message: str
-    target_user_id: uuid.UUID
-    status: UserStatus
-
-
 # ==============================================================================
-# MAP, AI WEATHER PREDICTION & ALERT DISPATCH SCHEMAS
+# MAP, SHELTERS, ALERTS
 # ==============================================================================
-
-class ZoneOverrideRequest(BaseModel):
-    zone_color: ZoneColor
-    predicted_rainfall_mmh: Optional[float] = Field(None, ge=0.0)
-    flood_probability: Optional[float] = Field(None, ge=0.0, le=1.0)
-    prediction_horizon_mins: Optional[int] = Field(None, gt=0)
-
 
 class FloodZoneOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
     name: str
     zone_color: ZoneColor
@@ -129,12 +87,12 @@ class FloodZoneOut(BaseModel):
     prediction_horizon_mins: int
     alert_sent_at: Optional[datetime] = None
     updated_at: datetime
-    geojson: Dict[str, Any]
-
-    model_config = ConfigDict(from_attributes=True)
+    geojson: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ShelterOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
     name: str
     capacity_total: int
@@ -145,19 +103,10 @@ class ShelterOut(BaseModel):
     lng: float
     distance_meters: Optional[float] = None
 
-    model_config = ConfigDict(from_attributes=True)
-
-
-class ZoneAlertDispatchRequest(BaseModel):
-    buffer_meters: float = Field(default=2000.0, ge=100.0, le=50000.0)
-    custom_message: Optional[str] = None
-
-
-class AlertDispatchRequest(ZoneAlertDispatchRequest):
-    zone_id: uuid.UUID
-
 
 class ZoneAlertDispatchOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
     zone_id: uuid.UUID
     zone_name: Optional[str] = None
@@ -167,14 +116,6 @@ class ZoneAlertDispatchOut(BaseModel):
     triggered_by: uuid.UUID
     dispatched_at: datetime
 
-    model_config = ConfigDict(from_attributes=True)
-
-
-class SendZoneAlertResponse(BaseModel):
-    dispatch: ZoneAlertDispatchOut
-    nearest_shelter: Optional[str] = None
-    notified_contacts: List[str] = []
-
 
 class MapStateResponse(BaseModel):
     flood_zones: List[FloodZoneOut]
@@ -182,16 +123,34 @@ class MapStateResponse(BaseModel):
     recent_alerts: List[ZoneAlertDispatchOut]
 
 
+class ZoneAlertDispatchRequest(BaseModel):
+    buffer_meters: float = Field(default=2000.0, gt=0.0, le=50000.0)
+    custom_message: Optional[str] = Field(default=None, max_length=1000)
+
+
+class SendZoneAlertResponse(BaseModel):
+    dispatch: ZoneAlertDispatchOut
+    nearest_shelter: str
+    notified_contacts: List[str]
+
+
+class ZoneOverrideRequest(BaseModel):
+    zone_color: ZoneColor
+    predicted_rainfall_mmh: Optional[float] = Field(default=None, ge=0.0)
+    flood_probability: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    prediction_horizon_mins: Optional[int] = Field(default=None, gt=0)
+
+
 # ==============================================================================
-# AUDIT LOG SCHEMAS
+# AUDIT
 # ==============================================================================
 
 class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
     actor_id: Optional[uuid.UUID] = None
     actor_role: UserRole
     action: str
     target_id: str
     timestamp: datetime
-
-    model_config = ConfigDict(from_attributes=True)
