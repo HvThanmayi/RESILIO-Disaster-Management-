@@ -14,8 +14,8 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/resilio"
 
-    # JWT Authentication & RBAC
-    JWT_SECRET: str = "resilio-super-secure-jwt-signing-key-production-grade-2026"
+    # JWT Authentication & RBAC    
+    JWT_SECRET: str = "CHANGE-ME-dev-only-secret"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours persistent session
 
@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     OTP_EXPIRY_MINUTES: int = 5
     OTP_MAX_ATTEMPTS: int = 5
     OTP_RESEND_COOLDOWN_SECONDS: int = 30
+    DEV_OTP_CODE: str = ""
+    DEV_MFA_CODE: str = ""
 
     # OpenWeatherMap & Predictive AI Worker
     OPENWEATHER_API_KEY: str = ""
@@ -56,3 +58,8 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+if settings.ENVIRONMENT.lower() == "production":
+    if settings.JWT_SECRET.startswith("CHANGE-ME") or len(settings.JWT_SECRET) < 32:
+        raise RuntimeError("Set a strong JWT_SECRET (32+ chars) in production.")
+    if "*" in settings.ALLOWED_ORIGINS:
+        raise RuntimeError("ALLOWED_ORIGINS must list explicit origins in production.")
