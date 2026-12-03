@@ -9,7 +9,10 @@ const STORAGE_KEYS = {
 };
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem(STORAGE_KEYS.TOKEN));
+  const [token, setToken] = useState(() =>
+    localStorage.getItem(STORAGE_KEYS.TOKEN)
+  );
+
   const [user, setUser] = useState(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEYS.USER);
@@ -18,34 +21,75 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
-  const [role, setRole] = useState(() => localStorage.getItem(STORAGE_KEYS.ROLE));
+
+  const [role, setRole] = useState(() =>
+    localStorage.getItem(STORAGE_KEYS.ROLE)
+  );
+
   const [isPublicPortal, setIsPublicPortal] = useState(false);
 
-  // Authenticate as OTP-verified Citizen
+  // ==========================================================================
+  // CITIZEN AUTHENTICATION
+  // Called only after the backend has successfully verified the citizen OTP.
+  // ==========================================================================
+
   const loginAsCitizen = useCallback((accessToken, userData) => {
+    if (!accessToken || !userData) {
+      console.error('Invalid citizen authentication response.');
+      return;
+    }
+
     setToken(accessToken);
     setUser(userData);
     setRole('CITIZEN');
     setIsPublicPortal(false);
 
     localStorage.setItem(STORAGE_KEYS.TOKEN, accessToken);
-    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(userData));
+    localStorage.setItem(
+      STORAGE_KEYS.USER,
+      JSON.stringify(userData)
+    );
     localStorage.setItem(STORAGE_KEYS.ROLE, 'CITIZEN');
   }, []);
 
-  // Authenticate as Official (ADMIN only)
-  const loginAsOfficial = useCallback((accessToken, userRole, userData) => {
-    setToken(accessToken);
-    setUser(userData);
-    setRole(userRole);
-    setIsPublicPortal(false);
+  // ==========================================================================
+  // ADMIN AUTHENTICATION
+  // Called only after the backend has successfully verified the admin OTP.
+  // ==========================================================================
 
-    localStorage.setItem(STORAGE_KEYS.TOKEN, accessToken);
-    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(userData));
-    localStorage.setItem(STORAGE_KEYS.ROLE, userRole);
-  }, []);
+  const loginAsOfficial = useCallback(
+    (accessToken, userRole, userData) => {
+      if (!accessToken || !userData) {
+        console.error('Invalid administrator authentication response.');
+        return;
+      }
 
-  // Enter public read-only Citizen Portal without login
+      if (userRole !== 'ADMIN') {
+        console.error(
+          'Administrator authentication rejected: invalid role.'
+        );
+        return;
+      }
+
+      setToken(accessToken);
+      setUser(userData);
+      setRole('ADMIN');
+      setIsPublicPortal(false);
+
+      localStorage.setItem(STORAGE_KEYS.TOKEN, accessToken);
+      localStorage.setItem(
+        STORAGE_KEYS.USER,
+        JSON.stringify(userData)
+      );
+      localStorage.setItem(STORAGE_KEYS.ROLE, 'ADMIN');
+    },
+    []
+  );
+
+  // ==========================================================================
+  // PUBLIC READ-ONLY PORTAL
+  // ==========================================================================
+
   const enterPublicPortal = useCallback(() => {
     setIsPublicPortal(true);
   }, []);
@@ -54,7 +98,10 @@ export function AuthProvider({ children }) {
     setIsPublicPortal(false);
   }, []);
 
-  // Sign out cleanup
+  // ==========================================================================
+  // SIGN OUT
+  // ==========================================================================
+
   const logout = useCallback(() => {
     setToken(null);
     setUser(null);
@@ -70,24 +117,35 @@ export function AuthProvider({ children }) {
     token,
     user,
     role,
+
     isAuthenticated: Boolean(token),
     isAdmin: role === 'ADMIN',
     isCitizen: role === 'CITIZEN',
+
     isPublicPortal,
+
     enterPublicPortal,
     exitPublicPortal,
+
     loginAsCitizen,
     loginAsOfficial,
+
     logout,
   };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {
   const context = useContext(AuthContext);
+
   if (!context) {
     throw new Error('useAuth must be used within an AuthProvider');
   }
+
   return context;
 }
