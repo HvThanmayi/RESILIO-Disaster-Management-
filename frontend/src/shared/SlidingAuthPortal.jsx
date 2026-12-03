@@ -1,4 +1,3 @@
-```jsx
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 import FloodMap from './FloodMap';
@@ -902,4 +901,3 @@ export default function SlidingAuthPortal() {
     </div>
   );
 }
-```
