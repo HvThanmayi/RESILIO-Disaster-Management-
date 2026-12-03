@@ -1,153 +1,62 @@
-"""Pydantic schemas for request/response serialization and validation."""
-
-import uuid
-from datetime import datetime
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field
-
-from app.models import (
-    ShelterStatus,
-    UserRole,
-    UserStatus,
-    ZoneColor,
-)
-
-
-# ==============================================================================
-# USER & AUTH SCHEMAS
-# ==============================================================================
-
-class UserOut(BaseModel):
-    id: uuid.UUID
-    role: UserRole
-    official_id: Optional[str] = None
-    contact: str
-    status: UserStatus
-    subscribed_alerts: bool = True
-    home_lat: Optional[float] = None
-    home_lng: Optional[float] = None
-    created_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 class CitizenSendOtpRequest(BaseModel):
-    contact: str = Field(..., description="Mobile number in E.164 format or Email address")
+    contact: str = Field(
+        ...,
+        description="Mobile number in E.164 format or Email address",
+    )
 
 
 class CitizenSendOtpResponse(BaseModel):
     message: str
     contact: str
-    dev_otp: Optional[str] = None  # Populated only in dev mode when keys are unset
+    expires_in_seconds: int
 
 
 class CitizenVerifyOtpRequest(BaseModel):
     contact: str
-    otp_code: str = Field(..., min_length=4, max_length=8)
-    lat: Optional[float] = Field(None, ge=-90.0, le=90.0, description="Citizen home latitude (WGS 84)")
-    lng: Optional[float] = Field(None, ge=-180.0, le=180.0, description="Citizen home longitude (WGS 84)")
+    otp_code: str = Field(
+        ...,
+        min_length=6,
+        max_length=6,
+        pattern=r"^\d{6}$",
+    )
+    lat: Optional[float] = Field(
+        None,
+        ge=-90.0,
+        le=90.0,
+    )
+    lng: Optional[float] = Field(
+        None,
+        ge=-180.0,
+        le=180.0,
+    )
     subscribed_alerts: Optional[bool] = Field(default=True)
 
 
-class OfficialLoginRequest(BaseModel):
-    official_id: str = Field(..., description="Official badge ID, e.g. ADM-1001")
-    password: str = Field(..., min_length=6)
-    mfa_code: Optional[str] = Field(default="000000", description="6-digit MFA verification code")
+class OfficialSendOtpRequest(BaseModel):
+    official_id: str = Field(
+        ...,
+        description="Official badge ID, e.g. ADM-1001",
+    )
+    password: str = Field(
+        ...,
+        min_length=6,
+    )
 
 
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    role: str
-    user: UserOut
-
-
-class UserRevokeResponse(BaseModel):
+class OfficialSendOtpResponse(BaseModel):
     message: str
-    target_user_id: uuid.UUID
-    status: UserStatus
+    official_id: str
+    expires_in_seconds: int
 
 
-# ==============================================================================
-# MAP, AI WEATHER PREDICTION & ALERT DISPATCH SCHEMAS
-# ==============================================================================
-
-class ZoneOverrideRequest(BaseModel):
-    zone_color: ZoneColor
-    predicted_rainfall_mmh: Optional[float] = Field(None, ge=0.0)
-    flood_probability: Optional[float] = Field(None, ge=0.0, le=1.0)
-    prediction_horizon_mins: Optional[int] = Field(None, gt=0)
-
-
-class FloodZoneOut(BaseModel):
-    id: uuid.UUID
-    name: str
-    zone_color: ZoneColor
-    rainfall_mmh: float
-    predicted_rainfall_mmh: float
-    flood_probability: float
-    prediction_horizon_mins: int
-    alert_sent_at: Optional[datetime] = None
-    updated_at: datetime
-    geojson: Dict[str, Any]
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class ShelterOut(BaseModel):
-    id: uuid.UUID
-    name: str
-    capacity_total: int
-    capacity_used: int
-    capacity_available: int
-    status: ShelterStatus
-    lat: float
-    lng: float
-    distance_meters: Optional[float] = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class ZoneAlertDispatchRequest(BaseModel):
-    buffer_meters: float = Field(default=2000.0, ge=100.0, le=50000.0)
-    custom_message: Optional[str] = None
-
-
-class ZoneAlertDispatchOut(BaseModel):
-    id: uuid.UUID
-    zone_id: uuid.UUID
-    zone_name: Optional[str] = None
-    zone_color: ZoneColor
-    message_template: str
-    recipients_count: int
-    triggered_by: uuid.UUID
-    dispatched_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class SendZoneAlertResponse(BaseModel):
-    dispatch: ZoneAlertDispatchOut
-    nearest_shelter: Optional[str] = None
-    notified_contacts: List[str] = []
-
-
-class MapStateResponse(BaseModel):
-    flood_zones: List[FloodZoneOut]
-    shelters: List[ShelterOut]
-    recent_alerts: List[ZoneAlertDispatchOut]
-
-
-# ==============================================================================
-# AUDIT LOG SCHEMAS
-# ==============================================================================
-
-class AuditLogOut(BaseModel):
-    id: uuid.UUID
-    actor_id: Optional[uuid.UUID] = None
-    actor_role: UserRole
-    action: str
-    target_id: str
-    timestamp: datetime
-
-    model_config = ConfigDict(from_attributes=True)
+class OfficialVerifyOtpRequest(BaseModel):
+    official_id: str = Field(
+        ...,
+        description="Official badge ID, e.g. ADM-1001",
+    )
+    otp_code: str = Field(
+        ...,
+        min_length=6,
+        max_length=6,
+        pattern=r"^\d{6}$",
+    )
