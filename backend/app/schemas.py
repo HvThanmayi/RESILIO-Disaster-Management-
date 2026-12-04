@@ -117,9 +117,22 @@ class ZoneAlertDispatchOut(BaseModel):
     dispatched_at: datetime
 
 
+class UserZoneStatusOut(BaseModel):
+    zone_id: Optional[uuid.UUID] = None
+    zone_name: Optional[str] = None
+    zone_color: str = "GREEN"
+    status: str = "SAFE"  # "SAFE" | "ALERT"
+
+
 class MapStateResponse(BaseModel):
     flood_zones: List[FloodZoneOut]
     shelters: List[ShelterOut]
+    recent_alerts: List[ZoneAlertDispatchOut]
+    user_zone_status: Optional[UserZoneStatusOut] = None
+
+
+class CitizenZoneAlertsResponse(BaseModel):
+    user_zone_status: UserZoneStatusOut
     recent_alerts: List[ZoneAlertDispatchOut]
 
 
