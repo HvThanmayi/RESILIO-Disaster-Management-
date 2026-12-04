@@ -86,50 +86,6 @@ async def fetch_openweathermap_features(
         return None
 
 
-async def fetch_open_meteo_features(
-    client: httpx.AsyncClient,
-    lat: float,
-    lon: float,
-    zone_name: str,
-) -> Optional[Dict[str, float]]:
-    """Queries Open-Meteo for authentic real-time weather telemetry on baseline GREEN zones."""
-    url = "https://api.open-meteo.com/v1/forecast"
-    params = {
-        "latitude": lat,
-        "longitude": lon,
-        "current": "relative_humidity_2m,precipitation,wind_speed_10m,pressure_msl",
-        "hourly": "precipitation",
-        "forecast_hours": 3,
-        "timezone": "auto",
-    }
-    try:
-        response = await client.get(url, params=params, timeout=8.0)
-        if response.status_code == 200:
-            data = response.json()
-            current = data.get("current", {})
-            hourly_precip = data.get("hourly", {}).get("precipitation", []) or []
-
-            rainfall_1h = float(current.get("precipitation", 0.0) or 0.0)
-            rainfall_3h = round(sum(float(v or 0.0) for v in hourly_precip[:3]), 1)
-            pressure_hpa = float(current.get("pressure_msl", 1013.25) or 1013.25)
-            humidity_pct = float(current.get("relative_humidity_2m", 65.0) or 65.0)
-            wind_gust_kmh = float(current.get("wind_speed_10m", 10.0) or 10.0)
-
-            return {
-                "rainfall_mmh": rainfall_1h,
-                "rainfall_3h_cum_mm": rainfall_3h,
-                "pressure_drop_hpa": max(0.0, round(1013.25 - pressure_hpa, 2)),
-                "humidity_pct": humidity_pct,
-                "wind_gust_kmh": wind_gust_kmh,
-                "elevation_risk_factor": estimate_elevation_risk(zone_name),
-            }
-        logger.warning(f"Open-Meteo returned status {response.status_code}")
-        return None
-    except Exception as exc:
-        logger.warning(f"Open-Meteo fetch failed for ({lat}, {lon}): {exc}")
-        return None
-
-
 def simulate_meteorological_features(zone: FloodZone) -> Dict[str, float]:
     """Generates realistic monsoon telemetry fluctuations when no API key is configured."""
     variation = random.uniform(-3.0, 3.5)
@@ -179,17 +135,9 @@ async def poll_flood_zones_weather() -> None:
                     lon: float = float(row[1])
                     lat: float = float(row[2])
 
-                    if zone.zone_color == ZoneColor.GREEN:
-                        features = await fetch_open_meteo_features(http_client, lat, lon, zone.name)
-                        if features is None:
-                            features = await fetch_openweathermap_features(http_client, lat, lon, zone.name)
-                        if features is None:
-                            features = simulate_meteorological_features(zone)
-                    else:
-                        # Keep active RED / ORANGE / YELLOW demo flood zones on storm telemetry
-                        features = await fetch_openweathermap_features(http_client, lat, lon, zone.name)
-                        if features is None:
-                            features = simulate_meteorological_features(zone)
+                    features = await fetch_openweathermap_features(http_client, lat, lon, zone.name)
+                    if features is None:
+                        features = simulate_meteorological_features(zone)
 
                     prediction = predict_zone_risk(features)
                     new_color = ZoneColor(prediction["zone_color"])
@@ -198,14 +146,6 @@ async def poll_flood_zones_weather() -> None:
                     new_pred_rainfall = prediction["predicted_rainfall_mmh"]
                     new_prob = prediction["flood_probability"]
                     new_horizon = prediction["prediction_horizon_mins"]
-
-                    # Preserve Basavanagudi — BMS College Catchment as an active ORANGE demo zone
-                    if "bms college" in zone.name.lower() or "basavanagudi" in zone.name.lower():
-                        new_color = ZoneColor.ORANGE
-                        new_rainfall = max(68.5, round(new_rainfall, 1))
-                        new_pred_rainfall = max(74.2, round(new_pred_rainfall, 1))
-                        new_prob = max(0.78, round(new_prob, 2))
-                        new_horizon = 45
 
                     color_changed = new_color != old_color
                     escalated = COLOR_SEVERITY[new_color] > COLOR_SEVERITY[old_color]

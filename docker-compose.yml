@@ -18,37 +18,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U postgres -d resilio"]
       interval: 5s
       timeout: 5s
-      retries: 10
-
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: resilio-backend
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/resilio
-      ALLOWED_ORIGINS: "*"
-      DEBUG: "True"
-      ENABLE_WEATHER_WORKER: "True"
-    ports:
-      - "8000:8000"
-
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: resilio-frontend
-    restart: unless-stopped
-    depends_on:
-      - backend
-    environment:
-      VITE_PROXY_TARGET: http://backend:8000
-    ports:
-      - "5173:5173"
+      retries: 5
 
 volumes:
   resilio_pgdata:

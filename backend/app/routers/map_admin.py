@@ -12,7 +12,6 @@ from geoalchemy2 import Geography
 from geoalchemy2.functions import (
     ST_AsGeoJSON,
     ST_Centroid,
-    ST_Contains,
     ST_Distance,
     ST_DWithin,
     ST_MakePoint,
@@ -20,7 +19,7 @@ from geoalchemy2.functions import (
     ST_X,
     ST_Y,
 )
-from sqlalchemy import case, cast, select
+from sqlalchemy import cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import decode_access_token, require_role
@@ -41,13 +40,11 @@ from app.schemas import (
     AuditLogOut,
     CitizenSosRequest,
     CitizenSosResponse,
-    CitizenZoneAlertsResponse,
     FloodZoneOut,
     MapStateResponse,
     SendZoneAlertResponse,
     ShelterOut,
     UserOut,
-    UserZoneStatusOut,
     ZoneAlertDispatchOut,
     ZoneAlertDispatchRequest,
     ZoneOverrideRequest,
@@ -72,13 +69,13 @@ def build_alert_message(
         return (
             f"🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in {zone.name} "
             f"within {zone.prediction_horizon_mins} mins. Move immediately to higher ground "
-            f"or nearest open shelter: {nearest_shelter}. Contact Emergency Helpline immediately if assistance is needed."
+            f"or nearest open shelter: {nearest_shelter}. Emergency Helpline: 1070 / 112."
         )
     if zone.zone_color == ZoneColor.ORANGE:
         return (
             f"⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in {zone.name}. "
             f"Avoid low-lying roads and prepare to move to {nearest_shelter} if levels rise. "
-            f"Contact Emergency Helpline immediately if assistance is needed."
+            f"Helpline: 1070."
         )
     if zone.zone_color == ZoneColor.YELLOW:
         return (
@@ -119,66 +116,19 @@ def dispatch_sms_and_email_notifications(
 # 1. GET /map/state (Combined AI Flood Predictions, Shelters & Recent Alerts)
 # ==============================================================================
 
-async def _resolve_user_zone_status(
-    lat: float,
-    lng: float,
-    db: AsyncSession,
-) -> UserZoneStatusOut:
-    """Evaluates PostGIS ST_Contains for (lat, lng) ordered by highest zone severity."""
-    user_point = ST_SetSRID(ST_MakePoint(lng, lat), 4326)
-    severity_order = case(
-        (FloodZone.zone_color == ZoneColor.RED, 1),
-        (FloodZone.zone_color == ZoneColor.ORANGE, 2),
-        (FloodZone.zone_color == ZoneColor.YELLOW, 3),
-        (FloodZone.zone_color == ZoneColor.GREEN, 4),
-        else_=5,
-    )
-    stmt = (
-        select(FloodZone)
-        .where(ST_Contains(FloodZone.geom, user_point))
-        .order_by(severity_order.asc())
-        .limit(1)
-    )
-    matched_zone = (await db.execute(stmt)).scalar_one_or_none()
-    if matched_zone and matched_zone.zone_color in (ZoneColor.RED, ZoneColor.ORANGE, ZoneColor.YELLOW):
-        return UserZoneStatusOut(
-            zone_id=matched_zone.id,
-            zone_name=matched_zone.name,
-            zone_color=matched_zone.zone_color.value,
-            status="ALERT",
-        )
-    if matched_zone:
-        return UserZoneStatusOut(
-            zone_id=matched_zone.id,
-            zone_name=matched_zone.name,
-            zone_color="GREEN",
-            status="SAFE",
-        )
-    return UserZoneStatusOut(
-        zone_id=None,
-        zone_name="Safe Area",
-        zone_color="GREEN",
-        status="SAFE",
-    )
-
-
 @router.get(
     "/map/state",
     response_model=MapStateResponse,
-    summary="Get flood zones with AI predictions, shelters, and geofenced alert dispatches",
+    summary="Get flood zones with AI predictions, shelters, and recent alert dispatches",
 )
 async def get_map_state(
-    lat: Optional[float] = Query(None, ge=-90.0, le=90.0),
-    lng: Optional[float] = Query(None, ge=-180.0, le=180.0),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Returns full geospatial layer data for the Leaflet interactive map:
       1. Flood hazard polygons with AI predictions (`zone_color`, `predicted_rainfall_mmh`, `flood_probability`).
       2. Evacuation shelters with capacity telemetry.
-      3. Recent zone alert dispatches (`recent_alerts`). When `lat` & `lng` are provided,
-         `recent_alerts` is strictly PostGIS-geofenced to only the active RED/ORANGE/YELLOW
-         zone containing the user (empty `[]` if in a GREEN/SAFE area).
+      3. Recent zone alert dispatches (`recent_alerts`).
     """
     # 1. Flood Zones Query
     fz_stmt = select(
@@ -232,100 +182,30 @@ async def get_map_state(
             )
         )
 
-    # 3. Strict PostGIS Geofenced Alert Filtering when citizen lat/lng provided
-    user_zone_status: Optional[UserZoneStatusOut] = None
-    recent_alerts_out: List[ZoneAlertDispatchOut] = []
-
-    if lat is not None and lng is not None:
-        user_zone_status = await _resolve_user_zone_status(lat, lng, db)
-        if user_zone_status.status == "ALERT" and user_zone_status.zone_id is not None:
-            alert_stmt = (
-                select(ZoneAlertDispatch)
-                .where(ZoneAlertDispatch.zone_id == user_zone_status.zone_id)
-                .order_by(ZoneAlertDispatch.dispatched_at.desc())
-                .limit(15)
-            )
-            alert_res = await db.execute(alert_stmt)
-            recent_alerts_out = [
-                ZoneAlertDispatchOut(
-                    id=a.id,
-                    zone_id=a.zone_id,
-                    zone_name=zone_names.get(a.zone_id),
-                    zone_color=a.zone_color,
-                    message_template=a.message_template,
-                    recipients_count=a.recipients_count,
-                    triggered_by=a.triggered_by,
-                    dispatched_at=a.dispatched_at,
-                )
-                for a in alert_res.scalars().all()
-            ]
-    else:
-        alert_stmt = (
-            select(ZoneAlertDispatch)
-            .order_by(ZoneAlertDispatch.dispatched_at.desc())
-            .limit(15)
+    # 3. Recent Zone Alert Dispatches
+    alert_stmt = (
+        select(ZoneAlertDispatch)
+        .order_by(ZoneAlertDispatch.dispatched_at.desc())
+        .limit(15)
+    )
+    alert_res = await db.execute(alert_stmt)
+    recent_alerts_out: List[ZoneAlertDispatchOut] = [
+        ZoneAlertDispatchOut(
+            id=a.id,
+            zone_id=a.zone_id,
+            zone_name=zone_names.get(a.zone_id),
+            zone_color=a.zone_color,
+            message_template=a.message_template,
+            recipients_count=a.recipients_count,
+            triggered_by=a.triggered_by,
+            dispatched_at=a.dispatched_at,
         )
-        alert_res = await db.execute(alert_stmt)
-        recent_alerts_out = [
-            ZoneAlertDispatchOut(
-                id=a.id,
-                zone_id=a.zone_id,
-                zone_name=zone_names.get(a.zone_id),
-                zone_color=a.zone_color,
-                message_template=a.message_template,
-                recipients_count=a.recipients_count,
-                triggered_by=a.triggered_by,
-                dispatched_at=a.dispatched_at,
-            )
-            for a in alert_res.scalars().all()
-        ]
+        for a in alert_res.scalars().all()
+    ]
 
     return MapStateResponse(
         flood_zones=flood_zones_out,
         shelters=shelters_out,
-        recent_alerts=recent_alerts_out,
-        user_zone_status=user_zone_status,
-    )
-
-
-@router.get(
-    "/citizen/my-zone-alerts",
-    response_model=CitizenZoneAlertsResponse,
-    summary="Get PostGIS-geofenced zone status and alerts strictly for citizen coordinates",
-)
-async def get_citizen_zone_alerts(
-    lat: float = Query(..., ge=-90.0, le=90.0),
-    lng: float = Query(..., ge=-180.0, le=180.0),
-    db: AsyncSession = Depends(get_db),
-):
-    """Returns SAFE/GREEN with empty alerts unless (lat, lng) lies inside a RED/ORANGE/YELLOW zone."""
-    user_zone_status = await _resolve_user_zone_status(lat, lng, db)
-    recent_alerts_out: List[ZoneAlertDispatchOut] = []
-
-    if user_zone_status.status == "ALERT" and user_zone_status.zone_id is not None:
-        alert_stmt = (
-            select(ZoneAlertDispatch)
-            .where(ZoneAlertDispatch.zone_id == user_zone_status.zone_id)
-            .order_by(ZoneAlertDispatch.dispatched_at.desc())
-            .limit(15)
-        )
-        alert_res = await db.execute(alert_stmt)
-        recent_alerts_out = [
-            ZoneAlertDispatchOut(
-                id=a.id,
-                zone_id=a.zone_id,
-                zone_name=user_zone_status.zone_name,
-                zone_color=a.zone_color,
-                message_template=a.message_template,
-                recipients_count=a.recipients_count,
-                triggered_by=a.triggered_by,
-                dispatched_at=a.dispatched_at,
-            )
-            for a in alert_res.scalars().all()
-        ]
-
-    return CitizenZoneAlertsResponse(
-        user_zone_status=user_zone_status,
         recent_alerts=recent_alerts_out,
     )
 

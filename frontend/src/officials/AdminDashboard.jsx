@@ -40,10 +40,10 @@ function getTemplatePreview(zone, nearestShelterName) {
   const shelter = nearestShelterName || 'Nearest Open Shelter';
   const horizon = zone.prediction_horizon_mins ?? 60;
   if (zone.zone_color === 'RED') {
-    return `🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in ${zone.name} within ${horizon} mins. Move immediately to higher ground or nearest open shelter: ${shelter}. Contact Emergency Helpline immediately if assistance is needed.`;
+    return `🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in ${zone.name} within ${horizon} mins. Move immediately to higher ground or nearest open shelter: ${shelter}. Emergency Helpline: 1070 / 112.`;
   }
   if (zone.zone_color === 'ORANGE') {
-    return `⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in ${zone.name}. Avoid low-lying roads and prepare to move to ${shelter} if levels rise. Contact Emergency Helpline immediately if assistance is needed.`;
+    return `⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in ${zone.name}. Avoid low-lying roads and prepare to move to ${shelter} if levels rise. Helpline: 1070.`;
   }
   if (zone.zone_color === 'YELLOW') {
     return `🟡 WEATHER WATCH: Moderate-to-heavy rainfall forecast for ${zone.name}. Stay indoors, monitor water levels, and check RESILIO for live shelter status.`;

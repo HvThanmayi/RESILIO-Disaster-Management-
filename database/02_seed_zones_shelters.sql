@@ -241,21 +241,6 @@ VALUES
             4326
         ),
         NULL
-    ),
-    -- Zone 8: Basavanagudi / BMS College of Engineering demo catchment (ORANGE)
-    (
-        '44444444-4444-4444-8444-444444444008',
-        'Basavanagudi — BMS College Catchment',
-        'ORANGE',
-        68.5,
-        74.2,
-        0.78,
-        45,
-        ST_GeomFromText(
-            'POLYGON((77.5595 12.9355, 77.5715 12.9355, 77.5715 12.9460, 77.5595 12.9460, 77.5595 12.9355))',
-            4326
-        ),
-        NOW() - INTERVAL '10 minutes'
     )
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
@@ -329,15 +314,6 @@ VALUES
         160,
         'OPEN',
         ST_GeomFromText('POINT(77.6408 12.9784)', 4326)
-    ),
-    -- Shelter 7: Near Basavanagudi / BMS College of Engineering (OPEN)
-    (
-        '55555555-5555-4555-8555-555555555007',
-        'Basavanagudi National College Grounds Relief Camp',
-        650,
-        180,
-        'OPEN',
-        ST_GeomFromText('POINT(77.5712 12.9468)', 4326)
     )
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
@@ -377,15 +353,6 @@ VALUES
         1,
         '11111111-1111-4111-8111-111111111001',
         NOW() - INTERVAL '30 minutes'
-    ),
-    (
-        '66666666-6666-4666-8666-666666666003',
-        '44444444-4444-4444-8444-444444444008',
-        'ORANGE',
-        'ORANGE ALERT: Heavy storm runoff predicted (74.2 mm/h) in Basavanagudi — BMS College Catchment. Prepare to move to Basavanagudi National College Grounds Relief Camp if water levels rise.',
-        1,
-        '11111111-1111-4111-8111-111111111001',
-        NOW() - INTERVAL '10 minutes'
     )
 ON CONFLICT (id) DO UPDATE
 SET zone_id = EXCLUDED.zone_id,

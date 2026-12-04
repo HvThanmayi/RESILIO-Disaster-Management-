@@ -8,26 +8,19 @@ import {
   BellRing,
   Building2,
   CheckCircle2,
-  Cloud,
-  CloudDrizzle,
-  CloudLightning,
   CloudRain,
-  CloudSun,
   Clock,
   Compass,
   Droplets,
   ExternalLink,
-  Gauge,
   LocateFixed,
   LogIn,
   LogOut,
   MapPin,
-  Moon,
   Navigation,
   PhoneCall,
   RefreshCw,
   ShieldCheck,
-  Sun,
   Thermometer,
   Wifi,
   WifiOff,
@@ -102,171 +95,16 @@ function formatGeoError(err) {
 }
 
 function describeWeatherCode(code) {
-  if (code == null) return 'Live Weather Telemetry';
+  if (code == null) return 'Live Monsoon Monitoring';
   if (code === 0) return 'Clear Sky';
-  if (code === 1) return 'Mainly Clear';
   if (code <= 3) return 'Partly Cloudy';
   if (code <= 48) return 'Fog / Mist';
   if (code <= 57) return 'Light Drizzle';
-  if (code <= 67) return 'Light to Moderate Rain';
+  if (code <= 67) return 'Moderate to Heavy Rain';
   if (code <= 77) return 'Precipitation';
   if (code <= 82) return 'Rain Showers';
   if (code >= 95) return 'Thunderstorm';
   return 'Active Rainfall';
-}
-
-function pointInRing(lat, lng, ring) {
-  if (!Array.isArray(ring) || ring.length < 3) return false;
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i]; // GeoJSON: [lng, lat]
-    const [xj, yj] = ring[j];
-    const intersect =
-      yi > lat !== yj > lat &&
-      lng < ((xj - xi) * (lat - yi)) / (yj - yi || 1e-12) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
-function findActiveDemoZone(lat, lng, floodZones = []) {
-  if (lat == null || lng == null || !Array.isArray(floodZones)) return null;
-  const matching = floodZones.filter((z) => {
-    if (!['RED', 'ORANGE', 'YELLOW'].includes(z.zone_color)) return false;
-    const geom = z.geojson;
-    if (!geom) return false;
-    if (geom.type === 'Polygon' && Array.isArray(geom.coordinates?.[0])) {
-      return pointInRing(lat, lng, geom.coordinates[0]);
-    }
-    if (geom.type === 'MultiPolygon' && Array.isArray(geom.coordinates)) {
-      return geom.coordinates.some((poly) => Array.isArray(poly?.[0]) && pointInRing(lat, lng, poly[0]));
-    }
-    return false;
-  });
-  if (!matching.length) return null;
-  return [...matching].sort(
-    (a, b) => (COLOR_WEIGHT[b.zone_color] || 0) - (COLOR_WEIGHT[a.zone_color] || 0)
-  )[0];
-}
-
-function formatHourLabel(isoTime) {
-  if (!isoTime) return '--';
-  const parsed = new Date(isoTime);
-  if (Number.isNaN(parsed.getTime())) return '--';
-  return parsed.toLocaleTimeString([], { hour: 'numeric' });
-}
-
-function formatDayShort(isoDate) {
-  if (!isoDate) return '--';
-  const parsed = new Date(`${isoDate}T12:00:00`);
-  if (Number.isNaN(parsed.getTime())) return '--';
-  return parsed.toLocaleDateString('en-US', { weekday: 'short' });
-}
-
-function formatTimeShort(isoDateTime) {
-  if (!isoDateTime) return '--';
-  const parsed = new Date(isoDateTime);
-  if (Number.isNaN(parsed.getTime())) return '--';
-  return parsed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-function formatHeroDate() {
-  return new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
-}
-
-function HourlyWeatherIcon({ code, className = 'w-4 h-4' }) {
-  if (code == null || code <= 1) return <Sun className={`${className} text-amber-300`} />;
-  if (code <= 3) return <CloudSun className={`${className} text-amber-200`} />;
-  if (code <= 48) return <Cloud className={`${className} text-slate-200`} />;
-  if (code <= 57) return <CloudDrizzle className={`${className} text-sky-200`} />;
-  if (code >= 95) return <CloudLightning className={`${className} text-amber-300`} />;
-  return <CloudRain className={`${className} text-sky-200`} />;
-}
-
-function WeatherIllustration({ code, isDay = 1 }) {
-  const isNight = isDay === 0;
-  const isClear = code == null || code <= 1;
-  const isPartlyCloudy = code != null && code >= 2 && code <= 3;
-  const isThunder = code != null && code >= 95;
-  const isRain = code != null && code >= 51 && code < 95;
-
-  if (isThunder) {
-    return (
-      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
-        <path
-          d="M28 58h42a13 13 0 0 0 2-25.8A18 18 0 0 0 37 28a14 14 0 0 0-9 30Z"
-          fill="#E2E8F0"
-          fillOpacity="0.95"
-        />
-        <path d="M49 56l-8 14h8l-4 14 14-18h-8l5-10Z" fill="#FACC15" />
-      </svg>
-    );
-  }
-
-  if (isRain) {
-    return (
-      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
-        <path
-          d="M27 56h43a13 13 0 0 0 2-25.8A18 18 0 0 0 36 26a14 14 0 0 0-9 30Z"
-          fill="#F1F5F9"
-          fillOpacity="0.95"
-        />
-        <line x1="34" y1="64" x2="30" y2="75" stroke="#7DD3FC" strokeWidth="3.5" strokeLinecap="round" />
-        <line x1="48" y1="64" x2="44" y2="77" stroke="#7DD3FC" strokeWidth="3.5" strokeLinecap="round" />
-        <line x1="62" y1="64" x2="58" y2="75" stroke="#7DD3FC" strokeWidth="3.5" strokeLinecap="round" />
-      </svg>
-    );
-  }
-
-  if (isClear && isNight) {
-    return (
-      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
-        <path
-          d="M56 20a24 24 0 1 0 22 33.5A20 20 0 0 1 56 20Z"
-          fill="#FDE68A"
-        />
-        <circle cx="70" cy="24" r="2.5" fill="#FEF3C7" />
-        <circle cx="24" cy="30" r="2" fill="#FEF3C7" />
-        <circle cx="76" cy="40" r="1.8" fill="#FEF3C7" />
-      </svg>
-    );
-  }
-
-  if (isClear) {
-    return (
-      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
-        <circle cx="48" cy="48" r="22" fill="#FDE047" />
-        <circle cx="48" cy="48" r="29" fill="#FEF08A" fillOpacity="0.25" />
-      </svg>
-    );
-  }
-
-  if (isPartlyCloudy && !isNight) {
-    return (
-      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
-        <circle cx="36" cy="36" r="15" fill="#FDE047" />
-        <path
-          d="M31 66h39a12 12 0 0 0 1.8-23.8A16 16 0 0 0 40 39a13 13 0 0 0-9 27Z"
-          fill="#FFFFFF"
-          fillOpacity="0.95"
-        />
-      </svg>
-    );
-  }
-
-  return (
-    <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
-      <path
-        d="M27 62h43a13 13 0 0 0 2-25.8A18 18 0 0 0 36 32a14 14 0 0 0-9 30Z"
-        fill="#F8FAFC"
-        fillOpacity="0.95"
-      />
-    </svg>
-  );
 }
 
 function haversineMeters(lat1, lon1, lat2, lon2) {
@@ -344,18 +182,10 @@ export default function CitizenDashboard() {
   // Live Current Weather (Open-Meteo + zone fallback)
   const [currentWeather, setCurrentWeather] = useState(null);
 
-  // Active Admin-Approved AI Prediction Summary (null unless inside an active RED/ORANGE/YELLOW zone)
+  // Active Admin-Approved AI Prediction Summary (null until at least one zone is approved by Admin)
   const [aiForecast, setAiForecast] = useState(null);
 
-  // Strict PostGIS-geofenced user zone status returned by backend
-  const [userZoneStatus, setUserZoneStatus] = useState({
-    zone_id: null,
-    zone_name: 'Safe Area',
-    zone_color: 'GREEN',
-    status: 'SAFE',
-  });
-
-  // Live Admin Zone Alert Broadcast Banner (geofenced to current zone only)
+  // Live Admin Zone Alert Broadcast Banner
   const [liveDispatchAlert, setLiveDispatchAlert] = useState(null);
 
   // Map view state: highlighted zone tier & shelter navigation route
@@ -382,90 +212,25 @@ export default function CitizenDashboard() {
 
   const fetchCurrentWeather = useCallback(async (lat, lng) => {
     try {
-      const weatherUrl =
+      const url =
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
-        `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,pressure_msl,uv_index` +
-        `&hourly=temperature_2m,weather_code,precipitation_probability` +
-        `&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset&timezone=auto&forecast_hours=8&forecast_days=6`;
-
-      const geocodeUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=14`;
-
-      const [weatherRes, geoRes] = await Promise.allSettled([
-        fetch(weatherUrl),
-        fetch(geocodeUrl, { headers: { Accept: 'application/json' } }),
-      ]);
-
-      let resolvedLocationName = null;
-      if (geoRes.status === 'fulfilled' && geoRes.value.ok) {
-        try {
-          const geoData = await geoRes.value.json();
-          const addr = geoData?.address || {};
-          const area = addr.suburb || addr.neighbourhood || addr.quarter || addr.city_district;
-          const city = addr.city || addr.town || addr.village || addr.state_district || addr.state;
-          if (area && city && area !== city) {
-            resolvedLocationName = `${area}, ${city}`;
-          } else {
-            resolvedLocationName = city || area || geoData?.name || null;
-          }
-        } catch {
-          resolvedLocationName = null;
-        }
-      }
-
-      if (weatherRes.status === 'fulfilled' && weatherRes.value.ok) {
-        const data = await weatherRes.value.json();
+        `&current=temperature_2m,relative_humidity_2m,precipitation,rain,wind_speed_10m,weather_code`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
         if (data?.current) {
-          const hourlyTimes = data.hourly?.time || [];
-          const hourlyTemps = data.hourly?.temperature_2m || [];
-          const hourlyCodes = data.hourly?.weather_code || [];
-          const hourlyProbs = data.hourly?.precipitation_probability || [];
-
-          const hourly = hourlyTimes.slice(0, 4).map((t, idx) => ({
-            time: t,
-            label: idx === 0 ? 'Now' : `+${idx}h`,
-            hourClock: formatHourLabel(t),
-            temp: hourlyTemps[idx],
-            code: hourlyCodes[idx],
-            precipProb: hourlyProbs[idx] ?? 0,
-          }));
-
-          const dailyDates = data.daily?.time || [];
-          const dailyMax = data.daily?.temperature_2m_max || [];
-          const dailyMin = data.daily?.temperature_2m_min || [];
-          const dailyCodes = data.daily?.weather_code || [];
-
-          const daily = dailyDates.slice(0, 6).map((d, idx) => ({
-            date: d,
-            dayLabel: formatDayShort(d),
-            code: dailyCodes[idx],
-            max: dailyMax[idx],
-            min: dailyMin[idx],
-          }));
-
-          setCurrentWeather((prev) => ({
+          setCurrentWeather({
             temperature_c: data.current.temperature_2m,
-            apparent_c: data.current.apparent_temperature,
-            high_c: dailyMax[0] ?? null,
-            low_c: dailyMin[0] ?? null,
             humidity_pct: data.current.relative_humidity_2m,
-            precipitation_mm: data.current.precipitation ?? 0,
+            precipitation_mm: data.current.precipitation ?? data.current.rain ?? 0,
             wind_kmh: data.current.wind_speed_10m,
-            pressure_hpa: data.current.pressure_msl,
-            uv_index: data.current.uv_index,
-            is_day: data.current.is_day ?? 1,
-            weather_code: data.current.weather_code,
             condition: describeWeatherCode(data.current.weather_code),
-            sunrise: data.daily?.sunrise?.[0] || null,
-            sunset: data.daily?.sunset?.[0] || null,
-            hourly,
-            daily,
-            locationName: resolvedLocationName || prev?.locationName || 'Bengaluru, KA',
             updated_at: data.current.time,
-          }));
+          });
         }
       }
     } catch (err) {
-      console.warn('Open-Meteo live weather unavailable:', err);
+      console.warn('Open-Meteo live weather unavailable, using sensor telemetry:', err);
     }
   }, []);
 
@@ -492,7 +257,6 @@ export default function CitizenDashboard() {
         setLocating(false);
         fetchNearestShelters(coords.lat, coords.lng);
         fetchCurrentWeather(coords.lat, coords.lng);
-        refreshMapData(coords.lat, coords.lng);
       },
       (err) => {
         setLocating(false);
@@ -510,67 +274,39 @@ export default function CitizenDashboard() {
     locateMe();
   }, [locateMe]);
 
-  const refreshMapData = useCallback(async (latOverride = null, lngOverride = null) => {
+  const refreshMapData = useCallback(async () => {
     setRefreshing(true);
     try {
-      const targetLat = latOverride ?? userLocation?.lat ?? 12.9716;
-      const targetLng = lngOverride ?? userLocation?.lng ?? 77.5946;
-      const res = await fetch(`/api/v1/map/state?lat=${targetLat}&lng=${targetLng}`);
+      const res = await fetch('/api/v1/map/state');
       if (res.ok) {
         const data = await res.json();
         setMapState(data);
 
-        const backendStatus = data.user_zone_status;
-        const localMatched = findActiveDemoZone(targetLat, targetLng, data.flood_zones || []);
-        const isAlert = backendStatus
-          ? backendStatus.status === 'ALERT'
-          : Boolean(localMatched);
+        const approvedIds = new Set(
+          (data.recent_alerts || []).map((a) => String(a.zone_id))
+        );
+        const approvedList = (data.flood_zones || []).filter(
+          (z) => Boolean(z.alert_sent_at) || approvedIds.has(String(z.id))
+        );
 
-        if (backendStatus) {
-          setUserZoneStatus(backendStatus);
-        } else if (localMatched) {
-          setUserZoneStatus({
-            zone_id: localMatched.id,
-            zone_name: localMatched.name,
-            zone_color: localMatched.zone_color,
-            status: 'ALERT',
+        if (approvedList.length > 0) {
+          const sorted = [...approvedList].sort(
+            (a, b) => (COLOR_WEIGHT[b.zone_color] || 0) - (COLOR_WEIGHT[a.zone_color] || 0)
+          );
+          const topZone = sorted[0];
+          setAiForecast({
+            zone_color: topZone.zone_color || 'GREEN',
+            zone_name: topZone.name,
+            predicted_rainfall_mmh: topZone.predicted_rainfall_mmh ?? topZone.rainfall_mmh ?? 0,
+            flood_probability: topZone.flood_probability ?? 0,
+            prediction_horizon_mins: topZone.prediction_horizon_mins ?? 60,
           });
         } else {
-          setUserZoneStatus({
-            zone_id: null,
-            zone_name: 'Safe Area',
-            zone_color: 'GREEN',
-            status: 'SAFE',
-          });
+          setAiForecast(null);
         }
 
-        if (isAlert) {
-          const activeZoneId = backendStatus?.zone_id || localMatched?.id;
-          const matchingZone =
-            (data.flood_zones || []).find((z) => String(z.id) === String(activeZoneId)) ||
-            localMatched;
-
-          if (matchingZone) {
-            setAiForecast({
-              zone_color: matchingZone.zone_color || 'YELLOW',
-              zone_name: matchingZone.name,
-              predicted_rainfall_mmh: matchingZone.predicted_rainfall_mmh ?? matchingZone.rainfall_mmh ?? 0,
-              flood_probability: matchingZone.flood_probability ?? 0,
-              prediction_horizon_mins: matchingZone.prediction_horizon_mins ?? 60,
-            });
-          } else {
-            setAiForecast(null);
-          }
-
-          if (data.recent_alerts && data.recent_alerts.length > 0) {
-            setLiveDispatchAlert(data.recent_alerts[0]);
-          } else {
-            setLiveDispatchAlert(null);
-          }
-        } else {
-          // Citizen is in a GREEN / SAFE area — suppress RED/ORANGE/YELLOW alerts completely
-          setAiForecast(null);
-          setLiveDispatchAlert(null);
+        if (data.recent_alerts && data.recent_alerts.length > 0) {
+          setLiveDispatchAlert((prev) => prev || data.recent_alerts[0]);
         }
       }
     } catch (err) {
@@ -578,36 +314,33 @@ export default function CitizenDashboard() {
     } finally {
       setRefreshing(false);
     }
-  }, [userLocation?.lat, userLocation?.lng]);
+  }, []);
 
   useEffect(() => {
+    refreshMapData();
     const lookupLat = userLocation?.lat ?? 12.9716;
     const lookupLng = userLocation?.lng ?? 77.5946;
-    refreshMapData(lookupLat, lookupLng);
     fetchNearestShelters(lookupLat, lookupLng);
     fetchCurrentWeather(lookupLat, lookupLng);
   }, [refreshMapData, fetchNearestShelters, fetchCurrentWeather, userLocation?.lat, userLocation?.lng]);
 
-  // Real-time WebSocket Subscriptions (strictly geofenced to user's active hazard zone)
+  // Real-time WebSocket Subscriptions
   useEffect(() => {
     const unsubPrediction = subscribe('WEATHER_PREDICTION_UPDATED', () => {
+      // Re-sync so only admin-approved zones are surfaced to citizens
       refreshMapData();
     });
 
     const unsubDispatch = subscribe('ZONE_ALERT_DISPATCHED', (data) => {
-      const currentZoneId = userZoneStatus?.zone_id;
-      const inActiveAlertZone = userZoneStatus?.status === 'ALERT' && userZoneStatus?.zone_color !== 'GREEN';
-      if (inActiveAlertZone && currentZoneId && String(currentZoneId) === String(data.zone_id)) {
-        setLiveDispatchAlert(data);
-        refreshMapData();
-      }
+      setLiveDispatchAlert(data);
+      refreshMapData();
     });
 
     return () => {
       unsubPrediction();
       unsubDispatch();
     };
-  }, [subscribe, refreshMapData, userZoneStatus?.zone_id, userZoneStatus?.status, userZoneStatus?.zone_color]);
+  }, [subscribe, refreshMapData]);
 
   // Merge OPEN nearest shelters with any FULL shelters from mapState for complete visibility
   const combinedShelters = useMemo(() => {
@@ -781,7 +514,7 @@ export default function CitizenDashboard() {
     } catch (err) {
       setSosStatus({
         type: 'error',
-        message: err.message || 'Unable to send SOS right now. Use Call Emergency Helpline above immediately.',
+        message: err.message || 'Unable to send SOS right now. Call 1070 or 112 immediately.',
       });
     } finally {
       setSosSending(false);
@@ -823,36 +556,9 @@ export default function CitizenDashboard() {
     return { counts, peakRain, avgRain, totalZones: approvedZones.length };
   }, [mapState.flood_zones, approvedZones]);
 
-  // Detect if user's current coordinate falls inside an active RED/ORANGE/YELLOW demo flood zone
-  const activeUserZone = useMemo(() => {
-    const lat = userLocation?.lat ?? 12.9716;
-    const lng = userLocation?.lng ?? 77.5946;
-    return findActiveDemoZone(lat, lng, mapState.flood_zones);
-  }, [userLocation?.lat, userLocation?.lng, mapState.flood_zones]);
-
-  const isInHazardZone =
-    userZoneStatus?.status === 'ALERT' || Boolean(activeUserZone);
-
-  const weatherCardGradient = useMemo(() => {
-    if (activeUserZone?.zone_color === 'RED') {
-      return 'linear-gradient(165deg, #991b1b 0%, #7f1d1d 48%, #2a1019 100%)';
-    }
-    if (activeUserZone?.zone_color === 'ORANGE') {
-      return 'linear-gradient(165deg, #b45309 0%, #7c2d12 48%, #271510 100%)';
-    }
-    if (activeUserZone?.zone_color === 'YELLOW') {
-      return 'linear-gradient(165deg, #854d0e 0%, #4b3818 48%, #1c242b 100%)';
-    }
-    return 'linear-gradient(165deg, #2b6777 0%, #1d4e5f 48%, #132f3d 100%)';
-  }, [activeUserZone?.zone_color]);
-
-  const displayPrecipMmh = activeUserZone
-    ? Number(activeUserZone.rainfall_mmh ?? 0)
-    : Number(currentWeather?.precipitation_mm ?? 0);
-
   const currentBanner = ZONE_BANNER_STYLES[aiForecast?.zone_color || 'GREEN'] || ZONE_BANNER_STYLES.GREEN;
   const probPct = Math.round((aiForecast?.flood_probability || 0) * 100);
-  const recentAlerts = isInHazardZone ? mapState.recent_alerts || [] : [];
+  const recentAlerts = mapState.recent_alerts || [];
 
   const googleMapsDirUrl = routeInfo
     ? `https://www.google.com/maps/dir/?api=1&origin=${routeInfo.origin.lat},${routeInfo.origin.lng}&destination=${routeInfo.destination.lat},${routeInfo.destination.lng}&travelmode=driving`
@@ -861,14 +567,11 @@ export default function CitizenDashboard() {
     : '#';
 
   return (
-    <div
-      className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 text-foreground"
-      style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
-    >
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 text-foreground">
       {/* ==================================================================== */}
-      {/* 1. REAL-TIME ADMIN ZONE ALERT DISPATCH BANNER (GEOFENCED ONLY)       */}
+      {/* 1. REAL-TIME ADMIN ZONE ALERT DISPATCH BANNER (WHEN ACTIVE)          */}
       {/* ==================================================================== */}
-      {liveDispatchAlert && isInHazardZone && (
+      {liveDispatchAlert && (
         <section
           className={`px-4 py-2 border-b flex items-center justify-between gap-3 text-xs z-30 ${
             (ZONE_BANNER_STYLES[liveDispatchAlert.zone_color] || ZONE_BANNER_STYLES.YELLOW).card
@@ -958,11 +661,19 @@ export default function CitizenDashboard() {
           </button>
 
           <a
-            href="tel:112"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white text-xs font-bold shadow-sm transition-all"
+            href="tel:1070"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow-sm transition-colors"
           >
             <PhoneCall className="w-3.5 h-3.5" />
-            <span>Call Emergency Helpline</span>
+            <span>Helpline (1070)</span>
+          </a>
+
+          <a
+            href="tel:112"
+            className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-colors"
+          >
+            <PhoneCall className="w-3.5 h-3.5 text-red-400" />
+            <span>Emergency (112)</span>
           </a>
 
           <button
@@ -1040,309 +751,203 @@ export default function CitizenDashboard() {
           <div className="max-w-6xl mx-auto space-y-6">
             {/* Side-by-Side Cards: Current Weather | AI Predictions Approved by Admin */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-              {/* LEFT CARD: DEEP TEAL-BLUE ATMOSPHERIC WEATHER CARD */}
-              <section
-                className="rounded-[24px] overflow-hidden text-white flex flex-col justify-between shadow-xl border border-white/15"
-                style={{
-                  background: weatherCardGradient,
-                  boxShadow: '0 20px 45px -15px rgba(19, 47, 61, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.28)',
-                }}
-              >
-                <div className="p-6 space-y-5">
-                  {/* Centered Hero Header */}
-                  <div className="text-center space-y-1">
-                    <p className="text-xs font-medium tracking-wide text-[#a8d5e2]">
-                      {formatHeroDate()}
-                    </p>
-                    <h2
-                      className="text-xl font-bold tracking-tight text-white flex items-center justify-center gap-1.5"
-                      style={{ fontFamily: "'Outfit', sans-serif" }}
-                    >
-                      <MapPin className="w-4 h-4 text-[#a8d5e2] flex-shrink-0" />
-                      <span>{currentWeather?.locationName || 'Bengaluru, KA'}</span>
-                    </h2>
-                    <div className="pt-1 flex items-center justify-center gap-2 flex-wrap">
-                      {activeUserZone ? (
-                        <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/30 text-[10px] font-bold uppercase tracking-wider text-white">
-                          {activeUserZone.zone_color} ZONE &bull; {activeUserZone.name.split('(')[0].trim()}
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/20 text-[10px] font-semibold tracking-wider text-[#a8d5e2]">
-                          {userLocation ? 'GPS Synced • Open-Meteo Live' : 'Open-Meteo Live'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Centered Glowing Vector Weather Illustration */}
-                  <div className="flex justify-center py-1">
-                    <WeatherIllustration
-                      code={currentWeather?.weather_code}
-                      isDay={currentWeather?.is_day ?? 1}
-                    />
-                  </div>
-
-                  {/* Centered Condition & Oversized Temperature */}
-                  <div className="text-center space-y-1">
-                    <p className="text-sm font-medium text-[#a8d5e2]">
-                      {currentWeather?.condition || 'Fetching Live Weather...'}
-                    </p>
-                    <div
-                      className="text-[68px] leading-none font-semibold tracking-tight text-white"
-                      style={{ fontFamily: "'Outfit', sans-serif" }}
-                    >
-                      {currentWeather?.temperature_c != null
-                        ? `${Math.round(currentWeather.temperature_c)}°`
-                        : '--°'}
-                    </div>
-                    <p className="text-[11px] font-medium text-[#a8d5e2]/90 pt-1">
-                      {currentWeather?.apparent_c != null
-                        ? `Feels like ${Math.round(currentWeather.apparent_c)}°`
-                        : 'Live ambient reading'}
-                      {currentWeather?.high_c != null && currentWeather?.low_c != null && (
-                        <span className="ml-2">
-                          &bull; H: {Math.round(currentWeather.high_c)}&deg; L:{' '}
-                          {Math.round(currentWeather.low_c)}&deg;
-                        </span>
-                      )}
-                    </p>
-                  </div>
-
-                  {/* 6-Day Daily Forecast Strip */}
-                  {currentWeather?.daily?.length > 0 && (
-                    <div className="grid grid-cols-6 gap-1.5 pt-2 pb-1 border-y border-white/15">
-                      {currentWeather.daily.map((day) => (
-                        <div
-                          key={day.date}
-                          className="py-2 px-1 rounded-xl bg-white/5 hover:bg-white/10 transition-colors flex flex-col items-center gap-1 text-center"
-                        >
-                          <span className="text-[11px] font-semibold text-[#a8d5e2]">
-                            {day.dayLabel}
-                          </span>
-                          <HourlyWeatherIcon code={day.code} className="w-4 h-4 text-white" />
-                          <span className="text-[11px] font-bold text-white whitespace-nowrap">
-                            {day.max != null ? Math.round(day.max) : '--'}&deg;{' '}
-                            <span className="text-white/60 font-normal">
-                              / {day.min != null ? Math.round(day.min) : '--'}&deg;
-                            </span>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Paired Atmospheric Metric Rows */}
-                  <div className="grid grid-cols-2 gap-x-5 gap-y-2 text-xs pt-1">
-                    <div className="flex items-center justify-between py-1.5 border-b border-white/10">
-                      <span className="text-[#a8d5e2] font-medium">Wind</span>
-                      <span className="font-bold text-white">
-                        {currentWeather?.wind_kmh != null
-                          ? `${Math.round(currentWeather.wind_kmh)} km/h`
-                          : '--'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1.5 border-b border-white/10">
-                      <span className="text-[#a8d5e2] font-medium">Humidity</span>
-                      <span className="font-bold text-white">
-                        {currentWeather?.humidity_pct != null
-                          ? `${Math.round(currentWeather.humidity_pct)}%`
-                          : '--'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1.5 border-b border-white/10">
-                      <span className="text-[#a8d5e2] font-medium">Atm Pressure</span>
-                      <span className="font-bold text-white">
-                        {currentWeather?.pressure_hpa != null
-                          ? `${Math.round(currentWeather.pressure_hpa)} hPa`
-                          : '--'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1.5 border-b border-white/10">
-                      <span className="text-[#a8d5e2] font-medium">Precipitation</span>
-                      <span className="font-bold text-white">
-                        {displayPrecipMmh.toFixed(1)} mm/h
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1.5">
-                      <span className="text-[#a8d5e2] font-medium">Sunrise</span>
-                      <span className="font-bold text-white">
-                        {formatTimeShort(currentWeather?.sunrise)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1.5">
-                      <span className="text-[#a8d5e2] font-medium">Sunset</span>
-                      <span className="font-bold text-white">
-                        {formatTimeShort(currentWeather?.sunset)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 4-Slot Hourly Forecast Strip */}
-                  {currentWeather?.hourly?.length > 0 && (
-                    <div className="space-y-2 pt-1">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#a8d5e2]">
-                        Hourly
-                      </p>
-                      <div className="grid grid-cols-4 gap-2">
-                        {currentWeather.hourly.map((hr) => (
-                          <div
-                            key={hr.time}
-                            className="py-2 px-2 rounded-xl bg-white/10 border border-white/15 flex flex-col items-center gap-1 text-center"
-                          >
-                            <span className="text-[10px] font-bold text-[#a8d5e2]">{hr.label}</span>
-                            <HourlyWeatherIcon code={hr.code} className="w-4 h-4" />
-                            <span className="text-xs font-bold text-white">
-                              {hr.temp != null ? `${Math.round(hr.temp)}°` : '--'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* OTP Alert Subscription Strip */}
-                <div className="px-5 py-3 bg-black/20 border-t border-white/10">
-                  {isCitizen ? (
-                    <div className="flex items-center gap-2 text-xs text-[#a8d5e2] font-semibold">
-                      <ShieldCheck className="w-4 h-4 text-emerald-300 flex-shrink-0" />
-                      <span className="truncate">
-                        Subscribed to SMS &amp; Email Zone Alerts ({user?.contact})
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <div className="flex items-center gap-2 text-[#a8d5e2] font-medium">
-                        <BellRing className="w-4 h-4 text-sky-200 flex-shrink-0" />
-                        <span>Sign in with OTP for instant 2km zone alerts.</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={exitPublicPortal}
-                        className="px-3 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white font-bold flex-shrink-0 transition-colors"
-                      >
-                        Verify OTP
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* RIGHT CARD: GEOFENCED ADMIN-APPROVED ADVISORIES */}
-              <section className="bg-white rounded-[24px] border border-slate-200 shadow-sm p-6 flex flex-col justify-between gap-4">
+              {/* LEFT CARD: CURRENT WEATHER */}
+              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between gap-4">
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                          isInHazardZone
-                            ? `${currentBanner.bg} ${currentBanner.text}`
-                            : 'bg-emerald-600 text-white'
-                        }`}
-                      >
-                        {isInHazardZone ? (
-                          <AlertTriangle className="w-5 h-5" />
-                        ) : (
-                          <ShieldCheck className="w-5 h-5" />
-                        )}
+                      <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
+                        <CloudRain className="w-5 h-5" />
                       </div>
                       <div>
-                        <h2
-                          className="text-base font-bold text-slate-900"
-                          style={{ fontFamily: "'Outfit', sans-serif" }}
-                        >
-                          Admin-Approved Advisories
-                        </h2>
-                        <p className="text-[11px] text-slate-500 font-medium">
-                          PostGIS-geofenced to your live GPS position
+                        <h2 className="text-base font-black text-slate-900">Current Weather</h2>
+                        <p className="text-xs text-slate-500 font-medium">
+                          {currentWeather?.condition || 'Live Hydrological & Rain Telemetry'}
                         </p>
                       </div>
                     </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-full font-bold uppercase text-[10px] border ${
-                        isInHazardZone
-                          ? `${currentBanner.bg} ${currentBanner.text}`
-                          : 'bg-emerald-600 text-white border-emerald-700'
-                      }`}
-                    >
-                      {isInHazardZone && aiForecast ? aiForecast.zone_color : 'SAFE • GREEN'}
+                    <span className="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-[11px] font-bold">
+                      {userLocation
+                        ? `${userLocation.lat.toFixed(3)}, ${userLocation.lng.toFixed(3)}`
+                        : 'Bengaluru Basin'}
                     </span>
                   </div>
 
-                  {/* Strict Geofenced Advisory Body */}
-                  {isInHazardZone && aiForecast ? (
-                    <>
-                      <div className={`p-4 rounded-xl border space-y-2 ${currentBanner.card}`}>
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="font-bold text-sm">{aiForecast.zone_name}</span>
-                          <span className="font-mono text-xs font-bold">
-                            {aiForecast.predicted_rainfall_mmh} mm/h &bull; {probPct}% risk in{' '}
-                            {aiForecast.prediction_horizon_mins}m
-                          </span>
-                        </div>
-                        <p className="text-xs font-medium leading-relaxed">{currentBanner.advisory}</p>
+                  {/* Primary Weather Metrics */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                        <Thermometer className="w-3.5 h-3.5 text-orange-500" />
+                        <span>Temperature</span>
                       </div>
+                      <p className="text-xl font-black text-slate-900 mt-1">
+                        {currentWeather?.temperature_c != null
+                          ? `${Math.round(currentWeather.temperature_c)}°C`
+                          : '--'}
+                      </p>
+                    </div>
 
-                      <div className="space-y-2">
-                        {recentAlerts.length > 0 ? (
-                          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                            {recentAlerts.map((alert) => {
-                              const style = ZONE_BANNER_STYLES[alert.zone_color] || ZONE_BANNER_STYLES.YELLOW;
-                              return (
-                                <div
-                                  key={alert.id}
-                                  className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-1"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span
-                                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${style.bg} ${style.text}`}
-                                    >
-                                      {alert.zone_color} &bull; {alert.zone_name || 'Flood Zone'}
-                                    </span>
-                                    {alert.dispatched_at && (
-                                      <span className="text-[10px] font-mono text-slate-500">
-                                        {new Date(alert.dispatched_at).toLocaleTimeString()}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="text-xs text-slate-700 font-medium">
-                                    {alert.message_template}
-                                  </p>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                            You are inside <strong>{aiForecast.zone_name}</strong>. Follow local
-                            advisories and review nearby shelter routes below.
-                          </div>
-                        )}
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                        <Droplets className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Humidity</span>
                       </div>
-                    </>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-950 space-y-1.5">
-                        <div className="flex items-center gap-2 font-bold text-sm text-emerald-900">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                          <span>All Clear — Your Area is Safe (Green Zone)</span>
-                        </div>
-                        <p className="text-xs leading-relaxed text-emerald-800">
-                          No active RED, ORANGE, or YELLOW flood warnings apply to your current GPS
-                          location ({userZoneStatus?.zone_name || 'Safe Area'}).
-                        </p>
-                      </div>
+                      <p className="text-xl font-black text-slate-900 mt-1">
+                        {currentWeather?.humidity_pct != null
+                          ? `${Math.round(currentWeather.humidity_pct)}%`
+                          : '--'}
+                      </p>
+                    </div>
 
-                      <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2 text-xs text-slate-700">
-                        <p className="font-bold text-slate-900">Standard Preparedness Tips</p>
-                        <ul className="space-y-1.5 list-disc list-inside text-slate-600">
-                          <li>Keep local storm drains clear and monitor hourly rain updates.</li>
-                          <li>Use <strong>Call Emergency Helpline</strong> above for rapid rescue dispatch.</li>
-                          <li>Use <strong>Near By Shelter</strong> below to preview evacuation routes anytime.</li>
-                        </ul>
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                        <Wind className="w-3.5 h-3.5 text-teal-600" />
+                        <span>Wind</span>
+                      </div>
+                      <p className="text-xl font-black text-slate-900 mt-1">
+                        {currentWeather?.wind_kmh != null
+                          ? `${Math.round(currentWeather.wind_kmh)} km/h`
+                          : '--'}
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                        <CloudRain className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>Peak Rain</span>
+                      </div>
+                      <p className="text-xl font-black text-slate-900 mt-1">
+                        {weatherSummary.peakRain.toFixed(1)}{' '}
+                        <span className="text-xs font-bold text-slate-500">mm/h</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Basin Sensor Breakdown */}
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-700">
+                        Monitored Catchments ({weatherSummary.totalZones})
+                      </span>
+                      <span className="font-mono text-slate-600">
+                        Avg Rainfall: {weatherSummary.avgRain.toFixed(1)} mm/h
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 text-center">
+                      {ZONE_TIERS.map((tier) => (
+                        <div
+                          key={tier}
+                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold ${ZONE_BANNER_STYLES[tier].card}`}
+                        >
+                          <div>{tier}</div>
+                          <div className="text-sm font-black">{weatherSummary.counts[tier]}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* OTP Subscription Status Strip */}
+                {isCitizen ? (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                      <span>Subscribed to SMS &amp; Email Zone Alerts ({user?.contact})</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 text-blue-900 font-semibold">
+                      <BellRing className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                      <span>Sign in with OTP to receive instant 2km zone alerts.</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={exitPublicPortal}
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex-shrink-0 transition-colors"
+                    >
+                      Verify OTP
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {/* RIGHT CARD: AI PREDICTIONS APPROVED BY ADMIN */}
+              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${currentBanner.bg} ${currentBanner.text}`}>
+                        <AlertTriangle className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-base font-black text-slate-900">
+                          Admin-Approved Advisories
+                        </h2>
                       </div>
                     </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-black uppercase text-[10px] border ${currentBanner.bg} ${currentBanner.text}`}
+                    >
+                      {aiForecast ? aiForecast.zone_color : 'SAFE'}
+                    </span>
+                  </div>
+
+                  {/* Active Top Admin-Approved AI Forecast Banner Content */}
+                  {aiForecast ? (
+                    <div className={`p-4 rounded-xl border space-y-2 ${currentBanner.card}`}>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-black text-sm">{aiForecast.zone_name}</span>
+                        <span className="font-mono text-xs font-bold">
+                          {aiForecast.predicted_rainfall_mmh} mm/h &bull; {probPct}% risk in{' '}
+                          {aiForecast.prediction_horizon_mins}m
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium leading-relaxed">{currentBanner.advisory}</p>
+                    </div>
+                  ) : (
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 font-medium">
+                      No admin-approved flood zones or SOS alerts are active right now.
+                    </div>
                   )}
+
+                  {/* Admin-Approved Dispatched Alerts List */}
+                  <div className="space-y-2">
+                    {recentAlerts.length > 0 ? (
+                      <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                        {recentAlerts.map((alert) => {
+                          const style = ZONE_BANNER_STYLES[alert.zone_color] || ZONE_BANNER_STYLES.YELLOW;
+                          return (
+                            <div
+                              key={alert.id}
+                              className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${style.bg} ${style.text}`}
+                                >
+                                  {alert.zone_color} &bull; {alert.zone_name || 'Flood Zone'}
+                                </span>
+                                {alert.dispatched_at && (
+                                  <span className="text-[10px] font-mono text-slate-500">
+                                    {new Date(alert.dispatched_at).toLocaleTimeString()}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-700 font-medium">
+                                {alert.message_template}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                        No manual alert dispatches recorded yet. Live AI monitoring is active across{' '}
+                        {weatherSummary.totalZones} flood zones.
+                      </div>
+                    )}
+                  </div>
                 </div>
               </section>
             </div>
@@ -1413,27 +1018,25 @@ export default function CitizenDashboard() {
             )}
           </div>
 
-          {/* FLOATING BLINKING RED ROUND SOS BUTTON (ONLY INSIDE ACTIVE HAZARD ZONES) */}
-          {isInHazardZone && (
-            <div className="fixed bottom-6 right-6 z-40 flex flex-col items-center gap-1.5">
-              <div className="relative flex items-center justify-center">
-                <span className="absolute inline-flex h-24 w-24 rounded-full bg-red-500 opacity-60 animate-ping" />
-                <button
-                  type="button"
-                  onClick={handleTriggerSos}
-                  disabled={sosSending}
-                  aria-label="Send Emergency SOS to Admin"
-                  title="Send Emergency SOS with your live location to Admin"
-                  className="relative w-20 h-20 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 text-white font-black text-xl tracking-wider border-4 border-white shadow-2xl shadow-red-600/50 flex items-center justify-center animate-pulse transition-transform cursor-pointer disabled:opacity-70"
-                >
-                  {sosSending ? '...' : 'SOS'}
-                </button>
-              </div>
-              <span className="px-2 py-0.5 rounded-full bg-slate-900/85 text-white text-[10px] font-bold shadow">
-                Emergency SOS
-              </span>
+          {/* FLOATING BLINKING RED ROUND SOS BUTTON ON FIRST PAGE */}
+          <div className="fixed bottom-6 right-6 z-40 flex flex-col items-center gap-1.5">
+            <div className="relative flex items-center justify-center">
+              <span className="absolute inline-flex h-24 w-24 rounded-full bg-red-500 opacity-60 animate-ping" />
+              <button
+                type="button"
+                onClick={handleTriggerSos}
+                disabled={sosSending}
+                aria-label="Send Emergency SOS to Admin"
+                title="Send Emergency SOS with your live location to Admin"
+                className="relative w-20 h-20 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 text-white font-black text-xl tracking-wider border-4 border-white shadow-2xl shadow-red-600/50 flex items-center justify-center animate-pulse transition-transform cursor-pointer disabled:opacity-70"
+              >
+                {sosSending ? '...' : 'SOS'}
+              </button>
             </div>
-          )}
+            <span className="px-2 py-0.5 rounded-full bg-slate-900/85 text-white text-[10px] font-bold shadow">
+              Emergency SOS
+            </span>
+          </div>
         </main>
       ) : (
         /* ==================================================================== */
@@ -1662,13 +1265,20 @@ export default function CitizenDashboard() {
             </div>
 
             {/* C. PERSISTENT BOTTOM EMERGENCY HELPLINE BAR */}
-            <div className="pt-3 border-t border-slate-200">
+            <div className="pt-3 border-t border-slate-200 grid grid-cols-2 gap-2">
               <a
-                href="tel:112"
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-md shadow-red-600/20 transition-all"
+                href="tel:1070"
+                className="py-2.5 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 transition-colors"
               >
                 <PhoneCall className="w-3.5 h-3.5" />
-                <span>Call Emergency Helpline</span>
+                <span>Helpline 1070</span>
+              </a>
+              <a
+                href="tel:112"
+                className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md transition-colors"
+              >
+                <PhoneCall className="w-3.5 h-3.5 text-red-400" />
+                <span>Emergency 112</span>
               </a>
             </div>
           </aside>
