@@ -24,6 +24,7 @@ class CitizenSendOtpResponse(BaseModel):
     message: str
     contact: str
     expires_in_seconds: int
+    demo_otp: Optional[str] = None
 
 
 class CitizenVerifyOtpRequest(BaseModel):
@@ -43,6 +44,7 @@ class OfficialSendOtpResponse(BaseModel):
     message: str
     official_id: str
     expires_in_seconds: int
+    demo_otp: Optional[str] = None
 
 
 class OfficialVerifyOtpRequest(BaseModel):
