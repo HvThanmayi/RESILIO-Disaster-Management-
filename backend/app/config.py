@@ -1,6 +1,5 @@
 """Application configuration loaded from environment variables using Pydantic Settings."""
 
-import os
 from typing import List, Union
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,16 +25,6 @@ class Settings(BaseSettings):
     OTP_RESEND_COOLDOWN_SECONDS: int = 30
     DEV_OTP_CODE: str = ""
     DEV_MFA_CODE: str = ""
-    ALLOW_DEMO_OTP: bool = True
-    DEMO_OTP_CODE: str = "123456"
-
-    @property
-    def is_demo_mode(self) -> bool:
-        """Enable deterministic demo auth in non-production or when ALLOW_DEMO_OTP=true."""
-        env_val = (os.getenv("ENV") or self.ENVIRONMENT or "development").strip().lower()
-        if env_val == "production":
-            return os.getenv("ALLOW_DEMO_OTP", "").strip().lower() == "true"
-        return self.ALLOW_DEMO_OTP
 
     # OpenWeatherMap & Predictive AI Worker
     OPENWEATHER_API_KEY: str = ""

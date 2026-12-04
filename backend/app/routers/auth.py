@@ -15,7 +15,6 @@ from app.auth import (
     create_access_token,
     generate_and_store_otp,
     get_current_user,
-    get_password_hash,
     verify_password,
     verify_stored_otp,
 )
@@ -37,12 +36,6 @@ router = APIRouter(
     prefix="/auth",
     tags=["Authentication & RBAC"],
 )
-
-DEMO_ADMIN_ACCOUNTS = {
-    "ADM-1001": "+919800001001",
-    "ADM-1002": "+919800001002",
-}
-DEMO_ADMIN_PASSWORDS = ("ResilioPass@2026", "Admin@123", "resilio123")
 
 
 def build_user_out(
@@ -122,18 +115,16 @@ async def send_citizen_otp(
         await db.refresh(user)
 
     # Generate and securely store the OTP.
-    # The plaintext OTP is only exposed as demo_otp in non-production demo mode.
+    # The plaintext OTP is not returned to the frontend.
     generate_and_store_otp(
         contact,
         purpose="citizen",
-        force=settings.is_demo_mode,
     )
 
     return CitizenSendOtpResponse(
         message=f"OTP successfully dispatched to {contact}",
         contact=contact,
         expires_in_seconds=settings.OTP_EXPIRY_MINUTES * 60,
-        demo_otp=settings.DEMO_OTP_CODE if settings.is_demo_mode else None,
     )
 
 
@@ -157,9 +148,8 @@ async def verify_citizen_otp(
     contact = payload.contact.strip()
     code = payload.otp_code.strip()
 
-    # Verify OTP (accept master demo OTP in dev/demo mode even after restarts/expiry).
-    is_demo_master_otp = settings.is_demo_mode and code == settings.DEMO_OTP_CODE
-    is_valid = is_demo_master_otp or verify_stored_otp(
+    # Verify OTP.
+    is_valid = verify_stored_otp(
         contact,
         code,
     )
@@ -283,37 +273,6 @@ async def send_official_otp(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
-    # In dev/demo mode, auto-seed or repair demo admin accounts if missing or hash-mismatched.
-    if settings.is_demo_mode and badge_id in DEMO_ADMIN_ACCOUNTS:
-        demo_contact = DEMO_ADMIN_ACCOUNTS[badge_id]
-        if not user:
-            contact_res = await db.execute(select(User).where(User.contact == demo_contact))
-            user = contact_res.scalar_one_or_none()
-        if not user:
-            seed_pwd = payload.password if payload.password in DEMO_ADMIN_PASSWORDS else DEMO_ADMIN_PASSWORDS[0]
-            user = User(
-                id=uuid.uuid4(),
-                role=UserRole.ADMIN,
-                official_id=badge_id,
-                contact=demo_contact,
-                password_hash=get_password_hash(seed_pwd),
-                status=UserStatus.ACTIVE,
-                subscribed_alerts=False,
-            )
-            db.add(user)
-            await db.commit()
-            await db.refresh(user)
-        elif payload.password in DEMO_ADMIN_PASSWORDS and not verify_password(
-            payload.password,
-            user.password_hash or "",
-        ):
-            user.role = UserRole.ADMIN
-            user.official_id = badge_id
-            user.status = UserStatus.ACTIVE
-            user.password_hash = get_password_hash(payload.password)
-            await db.commit()
-            await db.refresh(user)
-
     # Validate administrator identity.
     if not user or user.role != UserRole.ADMIN:
         raise HTTPException(
@@ -342,14 +301,12 @@ async def send_official_otp(
     generate_and_store_otp(
         user.contact,
         purpose="admin",
-        force=settings.is_demo_mode,
     )
 
     return OfficialSendOtpResponse(
         message="Verification code dispatched to the registered administrator contact.",
         official_id=badge_id,
         expires_in_seconds=settings.OTP_EXPIRY_MINUTES * 60,
-        demo_otp=settings.DEMO_OTP_CODE if settings.is_demo_mode else None,
     )
 
 
@@ -391,16 +348,11 @@ async def verify_official_otp(
             detail="Access denied: This administrator account is inactive",
         )
 
-    # Verify admin MFA OTP (accept master demo OTP in dev/demo mode).
-    code = payload.otp_code.strip()
-    is_demo_master_otp = settings.is_demo_mode and code == settings.DEMO_OTP_CODE
-    if not (
-        is_demo_master_otp
-        or verify_stored_otp(
-            user.contact,
-            code,
-            purpose="admin",
-        )
+    # Verify admin MFA OTP.
+    if not verify_stored_otp(
+        user.contact,
+        payload.otp_code.strip(),
+        purpose="admin",
     ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
