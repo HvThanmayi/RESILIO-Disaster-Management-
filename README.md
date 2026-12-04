@@ -101,8 +101,9 @@ docker compose up -d --build
 
 ## 🔑 Pre-Seeded Test Credentials (Bengaluru Metro Basin)
 
-- **Default Admin Password:** `ResilioPass@2026`
-- **OTP Verification (Dev Mode):** 6-digit OTPs for both Citizens and Admins (`ADM-*`) are generated server-side and logged in the backend console (`docker compose logs -f backend`).
+- **Default Admin Password:** `ResilioPass@2026` (in dev/demo mode, `Admin@123` and `resilio123` are also accepted for `ADM-1001` / `ADM-1002`)
+- **Demo OTP (`123456`):** When `ENVIRONMENT != "production"` (or `ALLOW_DEMO_OTP=true`), **`123456`** is accepted as the master demo OTP for both Citizen and Admin (`ADM-*`) logins, and `send-otp` returns `demo_otp: "123456"` with a hint pill in the UI.
+- **One-Click Demo Auto-Fill:** The login portal includes **Demo Auto-Fill (Citizen: +919876543210)** and **Demo Auto-Fill (Admin: ADM-1001)** buttons that populate credentials, dispatch OTP, and pre-fill `123456`.
 
 | Account | Role | ID / Contact | Seeded Location / Notes |
 | :--- | :--- | :--- | :--- |
