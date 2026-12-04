@@ -211,6 +211,51 @@ VALUES
             4326
         ),
         NULL
+    ),
+    -- Zone 6: Central-East drain corridor under warning (ORANGE)
+    (
+        '44444444-4444-4444-8444-444444444006',
+        'Indiranagar 100ft Drain Corridor',
+        'ORANGE',
+        68.0,
+        84.5,
+        0.74,
+        60,
+        ST_GeomFromText(
+            'POLYGON((77.6380 12.9680, 77.6520 12.9690, 77.6540 12.9820, 77.6400 12.9830, 77.6360 12.9750, 77.6380 12.9680))',
+            4326
+        ),
+        NULL
+    ),
+    -- Zone 7: Northern lake catchment under weather watch (YELLOW)
+    (
+        '44444444-4444-4444-8444-444444444007',
+        'Yelahanka Lake Watch Zone',
+        'YELLOW',
+        38.5,
+        46.0,
+        0.44,
+        90,
+        ST_GeomFromText(
+            'POLYGON((77.5880 13.0950, 77.6060 13.0970, 77.6080 13.1120, 77.5900 13.1130, 77.5850 13.1030, 77.5880 13.0950))',
+            4326
+        ),
+        NULL
+    ),
+    -- Zone 8: Basavanagudi / BMS College of Engineering demo catchment (ORANGE)
+    (
+        '44444444-4444-4444-8444-444444444008',
+        'Basavanagudi — BMS College Catchment',
+        'ORANGE',
+        68.5,
+        74.2,
+        0.78,
+        45,
+        ST_GeomFromText(
+            'POLYGON((77.5595 12.9355, 77.5715 12.9355, 77.5715 12.9460, 77.5595 12.9460, 77.5595 12.9355))',
+            4326
+        ),
+        NOW() - INTERVAL '10 minutes'
     )
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
@@ -284,6 +329,15 @@ VALUES
         160,
         'OPEN',
         ST_GeomFromText('POINT(77.6408 12.9784)', 4326)
+    ),
+    -- Shelter 7: Near Basavanagudi / BMS College of Engineering (OPEN)
+    (
+        '55555555-5555-4555-8555-555555555007',
+        'Basavanagudi National College Grounds Relief Camp',
+        650,
+        180,
+        'OPEN',
+        ST_GeomFromText('POINT(77.5712 12.9468)', 4326)
     )
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
@@ -323,6 +377,15 @@ VALUES
         1,
         '11111111-1111-4111-8111-111111111001',
         NOW() - INTERVAL '30 minutes'
+    ),
+    (
+        '66666666-6666-4666-8666-666666666003',
+        '44444444-4444-4444-8444-444444444008',
+        'ORANGE',
+        'ORANGE ALERT: Heavy storm runoff predicted (74.2 mm/h) in Basavanagudi — BMS College Catchment. Prepare to move to Basavanagudi National College Grounds Relief Camp if water levels rise.',
+        1,
+        '11111111-1111-4111-8111-111111111001',
+        NOW() - INTERVAL '10 minutes'
     )
 ON CONFLICT (id) DO UPDATE
 SET zone_id = EXCLUDED.zone_id,

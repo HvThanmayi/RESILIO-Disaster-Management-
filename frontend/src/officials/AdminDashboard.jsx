@@ -40,10 +40,10 @@ function getTemplatePreview(zone, nearestShelterName) {
   const shelter = nearestShelterName || 'Nearest Open Shelter';
   const horizon = zone.prediction_horizon_mins ?? 60;
   if (zone.zone_color === 'RED') {
-    return `🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in ${zone.name} within ${horizon} mins. Move immediately to higher ground or nearest open shelter: ${shelter}. Emergency Helpline: 1070 / 112.`;
+    return `🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in ${zone.name} within ${horizon} mins. Move immediately to higher ground or nearest open shelter: ${shelter}. Contact Emergency Helpline immediately if assistance is needed.`;
   }
   if (zone.zone_color === 'ORANGE') {
-    return `⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in ${zone.name}. Avoid low-lying roads and prepare to move to ${shelter} if levels rise. Helpline: 1070.`;
+    return `⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in ${zone.name}. Avoid low-lying roads and prepare to move to ${shelter} if levels rise. Contact Emergency Helpline immediately if assistance is needed.`;
   }
   if (zone.zone_color === 'YELLOW') {
     return `🟡 WEATHER WATCH: Moderate-to-heavy rainfall forecast for ${zone.name}. Stay indoors, monitor water levels, and check RESILIO for live shelter status.`;
@@ -81,6 +81,9 @@ export default function AdminDashboard() {
   // One-click dispatch state
   const [sendingZoneId, setSendingZoneId] = useState(null);
   const [toast, setToast] = useState(null);
+
+  // Live incoming Citizen SOS alerts
+  const [sosAlerts, setSosAlerts] = useState([]);
 
   const fetchMapState = useCallback(async () => {
     setLoadingMap(true);
@@ -161,9 +164,14 @@ export default function AdminDashboard() {
       });
     });
 
+    const unsubSos = subscribe('CITIZEN_SOS_ALERT', (sos) => {
+      setSosAlerts((prev) => [sos, ...prev].slice(0, 10));
+    });
+
     return () => {
       unsubPrediction();
       unsubDispatched();
+      unsubSos();
     };
   }, [subscribe]);
 
@@ -401,6 +409,70 @@ export default function AdminDashboard() {
           <BellRing className="w-5 h-5 text-slate-700" />
         </div>
       </section>
+
+      {/* Live Citizen SOS Alert Banner */}
+      {sosAlerts.length > 0 && (() => {
+        const activeSos = sosAlerts[0];
+        const targetZone =
+          mapState.flood_zones.find(
+            (z) => activeSos.nearest_zone_name && z.name === activeSos.nearest_zone_name
+          ) || sortedZones[0];
+        const isSendingSosAlert = targetZone && sendingZoneId === targetZone.id;
+
+        return (
+          <div className="bg-red-600 text-white px-4 py-2.5 border-b border-red-700 flex items-center justify-between gap-3 text-xs z-30 shadow-md">
+            <div className="flex items-center gap-2.5 overflow-hidden">
+              <span className="px-2 py-0.5 rounded bg-white text-red-700 font-black uppercase tracking-wider animate-pulse flex-shrink-0">
+                SOS ({sosAlerts.length})
+              </span>
+              <div className="truncate sm:whitespace-normal">
+                <strong className="mr-1.5">{activeSos.citizen_contact}</strong>
+                <span className="opacity-95">
+                  {activeSos.lat != null && activeSos.lng != null
+                    ? `at (${Number(activeSos.lat).toFixed(4)}, ${Number(activeSos.lng).toFixed(4)})`
+                    : '(location unavailable)'}
+                  {activeSos.nearest_zone_name ? ` • Zone: ${activeSos.nearest_zone_name}` : ''}
+                  {activeSos.nearest_shelter_name ? ` • Nearest Shelter: ${activeSos.nearest_shelter_name}` : ''}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              {targetZone && (
+                <button
+                  type="button"
+                  disabled={isSendingSosAlert}
+                  onClick={() => handleSendZoneAlert(targetZone)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-300 hover:bg-amber-200 text-slate-950 font-black inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>{isSendingSosAlert ? 'Sending...' : 'Send Alert'}</span>
+                </button>
+              )}
+              {activeSos.lat != null && activeSos.lng != null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('map');
+                    setMapCenter([Number(activeSos.lat), Number(activeSos.lng)]);
+                    setMapZoom(15);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white text-red-700 hover:bg-red-50 font-black transition-colors cursor-pointer"
+                >
+                  Locate on Map
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSosAlerts((prev) => prev.slice(1))}
+                className="p-1 rounded hover:bg-red-700 transition-colors"
+                aria-label="Dismiss SOS alert"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Dispatch Feedback Toast */}
       {toast && (

@@ -117,15 +117,32 @@ class ZoneAlertDispatchOut(BaseModel):
     dispatched_at: datetime
 
 
+class UserZoneStatusOut(BaseModel):
+    zone_id: Optional[uuid.UUID] = None
+    zone_name: Optional[str] = None
+    zone_color: str = "GREEN"
+    status: str = "SAFE"  # "SAFE" | "ALERT"
+
+
 class MapStateResponse(BaseModel):
     flood_zones: List[FloodZoneOut]
     shelters: List[ShelterOut]
+    recent_alerts: List[ZoneAlertDispatchOut]
+    user_zone_status: Optional[UserZoneStatusOut] = None
+
+
+class CitizenZoneAlertsResponse(BaseModel):
+    user_zone_status: UserZoneStatusOut
     recent_alerts: List[ZoneAlertDispatchOut]
 
 
 class ZoneAlertDispatchRequest(BaseModel):
     buffer_meters: float = Field(default=2000.0, gt=0.0, le=50000.0)
     custom_message: Optional[str] = Field(default=None, max_length=1000)
+
+
+class AlertDispatchRequest(ZoneAlertDispatchRequest):
+    zone_id: uuid.UUID
 
 
 class SendZoneAlertResponse(BaseModel):
@@ -154,3 +171,27 @@ class AuditLogOut(BaseModel):
     action: str
     target_id: str
     timestamp: datetime
+
+
+# ==============================================================================
+# CITIZEN SOS
+# ==============================================================================
+
+class CitizenSosRequest(BaseModel):
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    contact: Optional[str] = Field(default=None, max_length=255)
+    note: Optional[str] = Field(default=None, max_length=500)
+    nearest_shelter_name: Optional[str] = Field(default=None, max_length=255)
+    nearest_zone_name: Optional[str] = Field(default=None, max_length=255)
+    nearest_zone_color: Optional[str] = Field(default=None, max_length=32)
+
+
+class CitizenSosResponse(BaseModel):
+    sos_id: uuid.UUID
+    status: str
+    citizen_contact: str
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    timestamp: datetime
+    message: str

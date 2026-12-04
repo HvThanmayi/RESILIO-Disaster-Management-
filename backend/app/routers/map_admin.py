@@ -7,10 +7,12 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from geoalchemy2 import Geography
 from geoalchemy2.functions import (
     ST_AsGeoJSON,
     ST_Centroid,
+    ST_Contains,
     ST_Distance,
     ST_DWithin,
     ST_MakePoint,
@@ -18,10 +20,10 @@ from geoalchemy2.functions import (
     ST_X,
     ST_Y,
 )
-from sqlalchemy import cast, select
+from sqlalchemy import case, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import require_role
+from app.auth import decode_access_token, require_role
 from app.database import get_db
 from app.models import (
     AuditLog,
@@ -37,11 +39,15 @@ from app.models import (
 from app.schemas import (
     AlertDispatchRequest,
     AuditLogOut,
+    CitizenSosRequest,
+    CitizenSosResponse,
+    CitizenZoneAlertsResponse,
     FloodZoneOut,
     MapStateResponse,
     SendZoneAlertResponse,
     ShelterOut,
     UserOut,
+    UserZoneStatusOut,
     ZoneAlertDispatchOut,
     ZoneAlertDispatchRequest,
     ZoneOverrideRequest,
@@ -66,13 +72,13 @@ def build_alert_message(
         return (
             f"🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in {zone.name} "
             f"within {zone.prediction_horizon_mins} mins. Move immediately to higher ground "
-            f"or nearest open shelter: {nearest_shelter}. Emergency Helpline: 1070 / 112."
+            f"or nearest open shelter: {nearest_shelter}. Contact Emergency Helpline immediately if assistance is needed."
         )
     if zone.zone_color == ZoneColor.ORANGE:
         return (
             f"⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in {zone.name}. "
             f"Avoid low-lying roads and prepare to move to {nearest_shelter} if levels rise. "
-            f"Helpline: 1070."
+            f"Contact Emergency Helpline immediately if assistance is needed."
         )
     if zone.zone_color == ZoneColor.YELLOW:
         return (
@@ -113,19 +119,66 @@ def dispatch_sms_and_email_notifications(
 # 1. GET /map/state (Combined AI Flood Predictions, Shelters & Recent Alerts)
 # ==============================================================================
 
+async def _resolve_user_zone_status(
+    lat: float,
+    lng: float,
+    db: AsyncSession,
+) -> UserZoneStatusOut:
+    """Evaluates PostGIS ST_Contains for (lat, lng) ordered by highest zone severity."""
+    user_point = ST_SetSRID(ST_MakePoint(lng, lat), 4326)
+    severity_order = case(
+        (FloodZone.zone_color == ZoneColor.RED, 1),
+        (FloodZone.zone_color == ZoneColor.ORANGE, 2),
+        (FloodZone.zone_color == ZoneColor.YELLOW, 3),
+        (FloodZone.zone_color == ZoneColor.GREEN, 4),
+        else_=5,
+    )
+    stmt = (
+        select(FloodZone)
+        .where(ST_Contains(FloodZone.geom, user_point))
+        .order_by(severity_order.asc())
+        .limit(1)
+    )
+    matched_zone = (await db.execute(stmt)).scalar_one_or_none()
+    if matched_zone and matched_zone.zone_color in (ZoneColor.RED, ZoneColor.ORANGE, ZoneColor.YELLOW):
+        return UserZoneStatusOut(
+            zone_id=matched_zone.id,
+            zone_name=matched_zone.name,
+            zone_color=matched_zone.zone_color.value,
+            status="ALERT",
+        )
+    if matched_zone:
+        return UserZoneStatusOut(
+            zone_id=matched_zone.id,
+            zone_name=matched_zone.name,
+            zone_color="GREEN",
+            status="SAFE",
+        )
+    return UserZoneStatusOut(
+        zone_id=None,
+        zone_name="Safe Area",
+        zone_color="GREEN",
+        status="SAFE",
+    )
+
+
 @router.get(
     "/map/state",
     response_model=MapStateResponse,
-    summary="Get flood zones with AI predictions, shelters, and recent alert dispatches",
+    summary="Get flood zones with AI predictions, shelters, and geofenced alert dispatches",
 )
 async def get_map_state(
+    lat: Optional[float] = Query(None, ge=-90.0, le=90.0),
+    lng: Optional[float] = Query(None, ge=-180.0, le=180.0),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Returns full geospatial layer data for the Leaflet interactive map:
       1. Flood hazard polygons with AI predictions (`zone_color`, `predicted_rainfall_mmh`, `flood_probability`).
       2. Evacuation shelters with capacity telemetry.
-      3. Recent zone alert dispatches (`recent_alerts`).
+      3. Recent zone alert dispatches (`recent_alerts`). When `lat` & `lng` are provided,
+         `recent_alerts` is strictly PostGIS-geofenced to only the active RED/ORANGE/YELLOW
+         zone containing the user (empty `[]` if in a GREEN/SAFE area).
     """
     # 1. Flood Zones Query
     fz_stmt = select(
@@ -179,30 +232,100 @@ async def get_map_state(
             )
         )
 
-    # 3. Recent Zone Alert Dispatches
-    alert_stmt = (
-        select(ZoneAlertDispatch)
-        .order_by(ZoneAlertDispatch.dispatched_at.desc())
-        .limit(15)
-    )
-    alert_res = await db.execute(alert_stmt)
-    recent_alerts_out: List[ZoneAlertDispatchOut] = [
-        ZoneAlertDispatchOut(
-            id=a.id,
-            zone_id=a.zone_id,
-            zone_name=zone_names.get(a.zone_id),
-            zone_color=a.zone_color,
-            message_template=a.message_template,
-            recipients_count=a.recipients_count,
-            triggered_by=a.triggered_by,
-            dispatched_at=a.dispatched_at,
+    # 3. Strict PostGIS Geofenced Alert Filtering when citizen lat/lng provided
+    user_zone_status: Optional[UserZoneStatusOut] = None
+    recent_alerts_out: List[ZoneAlertDispatchOut] = []
+
+    if lat is not None and lng is not None:
+        user_zone_status = await _resolve_user_zone_status(lat, lng, db)
+        if user_zone_status.status == "ALERT" and user_zone_status.zone_id is not None:
+            alert_stmt = (
+                select(ZoneAlertDispatch)
+                .where(ZoneAlertDispatch.zone_id == user_zone_status.zone_id)
+                .order_by(ZoneAlertDispatch.dispatched_at.desc())
+                .limit(15)
+            )
+            alert_res = await db.execute(alert_stmt)
+            recent_alerts_out = [
+                ZoneAlertDispatchOut(
+                    id=a.id,
+                    zone_id=a.zone_id,
+                    zone_name=zone_names.get(a.zone_id),
+                    zone_color=a.zone_color,
+                    message_template=a.message_template,
+                    recipients_count=a.recipients_count,
+                    triggered_by=a.triggered_by,
+                    dispatched_at=a.dispatched_at,
+                )
+                for a in alert_res.scalars().all()
+            ]
+    else:
+        alert_stmt = (
+            select(ZoneAlertDispatch)
+            .order_by(ZoneAlertDispatch.dispatched_at.desc())
+            .limit(15)
         )
-        for a in alert_res.scalars().all()
-    ]
+        alert_res = await db.execute(alert_stmt)
+        recent_alerts_out = [
+            ZoneAlertDispatchOut(
+                id=a.id,
+                zone_id=a.zone_id,
+                zone_name=zone_names.get(a.zone_id),
+                zone_color=a.zone_color,
+                message_template=a.message_template,
+                recipients_count=a.recipients_count,
+                triggered_by=a.triggered_by,
+                dispatched_at=a.dispatched_at,
+            )
+            for a in alert_res.scalars().all()
+        ]
 
     return MapStateResponse(
         flood_zones=flood_zones_out,
         shelters=shelters_out,
+        recent_alerts=recent_alerts_out,
+        user_zone_status=user_zone_status,
+    )
+
+
+@router.get(
+    "/citizen/my-zone-alerts",
+    response_model=CitizenZoneAlertsResponse,
+    summary="Get PostGIS-geofenced zone status and alerts strictly for citizen coordinates",
+)
+async def get_citizen_zone_alerts(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lng: float = Query(..., ge=-180.0, le=180.0),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns SAFE/GREEN with empty alerts unless (lat, lng) lies inside a RED/ORANGE/YELLOW zone."""
+    user_zone_status = await _resolve_user_zone_status(lat, lng, db)
+    recent_alerts_out: List[ZoneAlertDispatchOut] = []
+
+    if user_zone_status.status == "ALERT" and user_zone_status.zone_id is not None:
+        alert_stmt = (
+            select(ZoneAlertDispatch)
+            .where(ZoneAlertDispatch.zone_id == user_zone_status.zone_id)
+            .order_by(ZoneAlertDispatch.dispatched_at.desc())
+            .limit(15)
+        )
+        alert_res = await db.execute(alert_stmt)
+        recent_alerts_out = [
+            ZoneAlertDispatchOut(
+                id=a.id,
+                zone_id=a.zone_id,
+                zone_name=user_zone_status.zone_name,
+                zone_color=a.zone_color,
+                message_template=a.message_template,
+                recipients_count=a.recipients_count,
+                triggered_by=a.triggered_by,
+                dispatched_at=a.dispatched_at,
+            )
+            for a in alert_res.scalars().all()
+        ]
+
+    return CitizenZoneAlertsResponse(
+        user_zone_status=user_zone_status,
         recent_alerts=recent_alerts_out,
     )
 
@@ -582,3 +705,98 @@ async def get_audit_logs(
     result = await db.execute(stmt)
     logs = result.scalars().all()
     return [AuditLogOut.model_validate(log) for log in logs]
+
+
+# ==============================================================================
+# 7. POST /sos (Citizen Emergency SOS Dispatch to Admin Command Center)
+# ==============================================================================
+
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+@router.post(
+    "/sos",
+    response_model=CitizenSosResponse,
+    summary="Trigger Citizen Emergency SOS with live GPS location and details to Admin",
+)
+async def trigger_citizen_sos(
+    payload: CitizenSosRequest,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Logs an emergency SOS request in `audit_logs` and broadcasts a live
+    `CITIZEN_SOS_ALERT` event to connected Admin Command Center clients.
+    Works for both OTP-verified citizens and unauthenticated public visitors.
+    """
+    actor_user: Optional[User] = None
+    if credentials and credentials.credentials:
+        try:
+            token_data = decode_access_token(credentials.credentials)
+            user_id = token_data.get("user_id")
+            if user_id:
+                res = await db.execute(select(User).where(User.id == uuid.UUID(str(user_id))))
+                actor_user = res.scalar_one_or_none()
+        except Exception:
+            actor_user = None
+
+    citizen_contact = (
+        (actor_user.contact if actor_user else None)
+        or (payload.contact.strip() if payload.contact else None)
+        or "Public Visitor"
+    )
+    now_utc = datetime.now(timezone.utc)
+    sos_id = uuid.uuid4()
+
+    coords_label = (
+        f"{payload.lat:.5f},{payload.lng:.5f}"
+        if payload.lat is not None and payload.lng is not None
+        else "unknown"
+    )
+    target_summary = f"SOS:{citizen_contact}@{coords_label}"
+    if payload.nearest_zone_name:
+        target_summary = f"{target_summary}|{payload.nearest_zone_name}"
+
+    audit = AuditLog(
+        actor_id=actor_user.id if actor_user else None,
+        actor_role=actor_user.role if actor_user else UserRole.CITIZEN,
+        action="CITIZEN_SOS_TRIGGERED",
+        target_id=target_summary[:255],
+    )
+    db.add(audit)
+    await db.commit()
+
+    await ws_manager.broadcast({
+        "event": "CITIZEN_SOS_ALERT",
+        "data": {
+            "sos_id": str(sos_id),
+            "citizen_contact": citizen_contact,
+            "user_id": str(actor_user.id) if actor_user else None,
+            "lat": payload.lat,
+            "lng": payload.lng,
+            "nearest_shelter_name": payload.nearest_shelter_name,
+            "nearest_zone_name": payload.nearest_zone_name,
+            "nearest_zone_color": payload.nearest_zone_color,
+            "note": payload.note or "Emergency SOS triggered from Citizen Portal",
+            "timestamp": now_utc.isoformat(),
+        },
+    })
+
+    logger.warning(
+        "[CITIZEN SOS] Contact=%s | Coords=%s | Zone=%s (%s) | Shelter=%s",
+        citizen_contact,
+        coords_label,
+        payload.nearest_zone_name,
+        payload.nearest_zone_color,
+        payload.nearest_shelter_name,
+    )
+
+    return CitizenSosResponse(
+        sos_id=sos_id,
+        status="DISPATCHED",
+        citizen_contact=citizen_contact,
+        lat=payload.lat,
+        lng=payload.lng,
+        timestamp=now_utc,
+        message="Emergency SOS sent to Admin Command Center with your location and details.",
+    )

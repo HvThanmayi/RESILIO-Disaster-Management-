@@ -1,17 +1,21 @@
 # 🌊 RESILIO — Integrated Flash Flood Resilience & AI Alert Platform
 
-**RESILIO** is a full-stack, software-driven pre- and post-disaster flash flood prediction and alerting platform. Built without physical hardware sensor dependencies, it combines live meteorological telemetry, a `scikit-learn` flash-flood prediction engine, PostGIS spatial geofencing, real-time WebSocket command-and-control, and direct emergency helpline actions.
+**RESILIO** is a full-stack, software-driven pre- and post-disaster flash flood prediction and alerting platform. Built without physical hardware sensor dependencies, it combines live **Open-Meteo** meteorological telemetry, a `scikit-learn` flash-flood prediction engine, PostGIS spatial geofencing, real-time WebSocket command-and-control, turn-by-turn evacuation shelter routing, and direct emergency helpline actions.
 
 ---
 
 ## ✨ Key Capabilities
-- **AI Weather Prediction Engine (`scikit-learn`):** Continuously evaluates meteorological/hydrological telemetry (`rainfall_mmh`, `rainfall_3h_cum_mm`, `pressure_drop_hpa`, `humidity_pct`, `wind_gust_kmh`, `elevation_risk_factor`) to classify PostGIS `flood_zones` into **`GREEN`**, **`YELLOW`**, **`ORANGE`**, and **`RED`** risk levels with `flood_probability`, `predicted_rainfall_mmh`, and `prediction_horizon_mins`.
-- **Zero-Manual-Work Admin Alert Console:** Admins review live AI-predicted zone cards alongside an interactive Leaflet hazard map and click a single **`Send Zone Alert`** button to automatically dispatch color-coded `RED`, `ORANGE`, and `YELLOW` warnings to nearby OTP-verified citizens (`ST_DWithin` within 2 km of `users.home_location`) via WebSocket banners, SMS, and Email.
-- **Streamlined Citizen Portal & Direct Helpline:**
-  - **Unified Sliding Landing Portal:** Interactive Leaflet map backdrop overlaid with a frosted-glass card toggling between **Citizen Access** and **Officials Login** (`ADM-*`).
-  - **Zero-Login Public Access & Helpline:** Visitors can call **`1070 / 112`** in one tap (`tel:`) or open the public **Live Weather & Nearby Shelters** portal immediately without logging in.
-  - **Optional OTP Alert Subscription:** Citizens can verify via Mobile Number or Email + OTP (capturing optional GPS `lat`/`lng`) to subscribe to automated neighborhood flood alerts.
-  - **Live Shelter Availability:** Displays nearest `OPEN` and `FULL` shelters via PostGIS `ST_Distance` / `<->` KNN with live bed occupancy bars.
+- **AI Weather Prediction Engine (`scikit-learn` + Open-Meteo):**
+  - Evaluates hydrological features (`rainfall_mmh`, `rainfall_3h_cum_mm`, `pressure_drop_hpa`, `humidity_pct`, `wind_gust_kmh`, `elevation_risk_factor`) using a `RandomForestClassifier` and `GradientBoostingRegressor` to classify PostGIS `flood_zones` into **`GREEN`**, **`YELLOW`**, **`ORANGE`**, and **`RED`** risk levels.
+  - Fetches **authentic real-time Open-Meteo weather** (`current`, `hourly`, `6-day` forecast, sunrise/sunset, and Nominatim locality name) for `GREEN`/safe locations, while preserving simulated storm telemetry on active `RED`/`ORANGE`/`YELLOW` demo catchments (including `Basavanagudi — BMS College Catchment`).
+- **Strict PostGIS Geofencing & Safe-Zone SOS Gating:**
+  - `GET /api/v1/map/state?lat=...&lng=...` and `GET /api/v1/citizen/my-zone-alerts` use PostGIS `ST_Contains` so citizens in `GREEN`/safe areas see a calm **"All Clear — Your Area is Safe (Green Zone)"** status with zero Red/Orange banners and a hidden SOS button.
+  - Citizens located inside an active `RED`, `ORANGE`, or `YELLOW` zone immediately receive only that zone's severity banner, nearest `OPEN` shelter route, and the floating **Emergency SOS** dispatch button (`POST /api/v1/sos`).
+- **Zero-Manual-Work Admin AI Threat Console:**
+  - Admins review live AI-predicted zone cards alongside an interactive Leaflet hazard map, receive real-time **Citizen SOS Alert** banners (`CITIZEN_SOS_ALERT`) with `Locate on Map` & `Send Alert` actions, and trigger one-click color-coded `RED`/`ORANGE`/`YELLOW` warnings to subscribed citizens within `2000m` via PostGIS `ST_DWithin`.
+- **Modern Citizen & Auth Experience:**
+  - **Light-Frosted Glassmorphic Auth Portal:** `Outfit` + `Plus Jakarta Sans` UI over a live Bengaluru OpenStreetMap backdrop, toggling between **Citizen Access** (OTP + optional GPS home coordinates) and **Officials Login** (`ADM-*` password + 2-step OTP).
+  - **Deep Teal-Blue Atmospheric Weather Card:** Displays live Open-Meteo temperature, custom vector weather illustration, 6-day forecast, 4-slot hourly strip, atmospheric metrics, **Call Emergency Helpline**, and OSRM / geodesic **Near By Shelter** navigation.
 
 ---
 
@@ -19,7 +23,10 @@
 ```text
 RESILIO-Disaster-Management-/
 ├── .gitignore                   # Secret, dependency & build exclusions
-├── docker-compose.yml           # PostgreSQL 16 + PostGIS local container
+├── docker-compose.yml           # Full-stack PostGIS + FastAPI + Vite services
+├── start-resilio.bat            # One-click Windows launcher (starts Docker & opens browser)
+├── start-resilio.ps1            # PowerShell orchestration for full-stack startup
+├── stop-resilio.bat             # One-click Docker Compose shutdown
 ├── README.md                    # Project overview & quickstart
 ├── RULEBOOK.md                  # Security, RBAC & engineering guardrails
 ├── ARCHITECTURE_AND_PLAN.md     # System blueprint & schema contracts
@@ -28,7 +35,7 @@ RESILIO-Disaster-Management-/
 │   └── api_contracts.md         # Locked REST & WebSocket payloads
 ├── scripts/
 │   └── test_contracts.mjs       # Automated cross-module contract & security suite
-├── database/                    # Module 1: PostgreSQL + PostGIS schemas & seeds
+├── database/                    # Module 1: PostgreSQL + PostGIS schemas & Bengaluru seeds
 │   ├── 01_init_postgis.sql
 │   ├── 02_seed_zones_shelters.sql
 │   └── 03_spatial_queries.sql
@@ -38,12 +45,13 @@ RESILIO-Disaster-Management-/
 │   ├── .env.example
 │   └── app/
 └── frontend/                    # React + Vite + Tailwind + Leaflet PWA
-    ├── vercel.json
+    ├── Dockerfile
+    ├── vite.config.js
     ├── package.json
     ├── .env.example
     └── src/
         ├── shared/              # AuthContext, useLiveSocket, FloodMap, SlidingAuthPortal
-        ├── citizen/             # Module 3: CitizenDashboard (Public + OTP Subscribers)
+        ├── citizen/             # Module 3: CitizenDashboard (Weather, Geofenced Alerts, Shelters, SOS)
         └── officials/           # Module 4: AdminDashboard, RbacManagementTab, AuditLogTab
 ```
 
@@ -51,54 +59,57 @@ RESILIO-Disaster-Management-/
 
 ## 🚀 Quickstart Guide
 
-### 1. Database (Docker Compose or Native PostGIS)
-Using Docker Compose:
-```bash
-docker compose up -d
-```
-Or using native PostgreSQL 16 + PostGIS:
-```bash
-cd database
-psql -U postgres -d postgres -c "CREATE DATABASE resilio;"
-psql -U postgres -d resilio -f 01_init_postgis.sql
-psql -U postgres -d resilio -f 02_seed_zones_shelters.sql
-psql -U postgres -d resilio -f 03_spatial_queries.sql
-```
+### Option A: One-Click Full Stack (Recommended on Windows)
+Double-click **`start-resilio.bat`** (or run `.\start-resilio.bat` in PowerShell). It automatically:
+1. Launches Docker Desktop if not running.
+2. Starts **`resilio-postgis`** (`:5432`), **`resilio-backend`** (`:8000`), and **`resilio-frontend`** (`:5173`) via `docker compose up -d --build`.
+3. Waits for health checks and opens **`http://localhost:5173`** in your browser.
 
-### 2. Backend (FastAPI + scikit-learn + WebSockets)
+To stop all containers: double-click **`stop-resilio.bat`** or run `docker compose down`.
+
+### Option B: Docker Compose CLI
 ```bash
-cd backend
-cp .env.example .env
-python -m venv venv
-# Windows: venv\Scripts\activate | Unix: source venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+docker compose up -d --build
 ```
-- Interactive API Docs: `http://localhost:8000/docs`
+- Frontend App: `http://localhost:5173`
+- Backend API Docs: `http://localhost:8000/docs`
 - Live WebSocket Hub: `ws://localhost:8000/ws/live`
 
-### 3. Frontend (React + Vite PWA)
-```bash
-cd frontend
-cp .env.example .env
-npm install
-npm run dev
-```
-- Open `http://localhost:5173` in your browser.
+### Option C: Local Development (Without Backend/Frontend Containers)
+1. **Database:**
+   ```bash
+   docker compose up -d db
+   ```
+2. **Backend (FastAPI + scikit-learn + WebSockets):**
+   ```bash
+   cd backend
+   cp .env.example .env
+   python -m venv venv
+   # Windows: venv\Scripts\activate | Unix: source venv/bin/activate
+   pip install -r requirements.txt
+   uvicorn app.main:app --reload --port 8000
+   ```
+3. **Frontend (React + Vite PWA):**
+   ```bash
+   cd frontend
+   cp .env.example .env
+   npm install
+   npm run dev
+   ```
 
 ---
 
-## 🔑 Pre-Seeded Test Credentials
+## 🔑 Pre-Seeded Test Credentials (Bengaluru Metro Basin)
 
 - **Default Admin Password:** `ResilioPass@2026`
-- **Default Admin MFA Code:** `000000`
-- **Default Citizen OTP (Dev Mode):** `123456`
+- **OTP Verification (Dev Mode):** 6-digit OTPs for both Citizens and Admins (`ADM-*`) are generated server-side and logged in the backend console (`docker compose logs -f backend`).
 
-| Account | Role | ID / Contact | Notes |
+| Account | Role | ID / Contact | Seeded Location / Notes |
 | :--- | :--- | :--- | :--- |
-| **Admin 1** | `ADMIN` | `ADM-1001` | AI Threat Console, one-click zone alerts, subscribers & audit logs |
+| **Admin 1** | `ADMIN` | `ADM-1001` | AI Threat Console, one-click zone alerts, SOS triage & audit logs |
 | **Admin 2** | `ADMIN` | `ADM-1002` | Command center operations |
-| **Citizen 1** | `CITIZEN` | `+919876543210` | Subscribed in `RED` Adyar River Lower Basin |
-| **Citizen 2** | `CITIZEN` | `citizen.deepa@example.com` | Subscribed within 2km buffer of `RED` zone |
-| **Citizen 3** | `CITIZEN` | `+919876543212` | Subscribed in `ORANGE` Velachery zone |
-| **Public Visitor** | *(No Login)* | *Zero-Login Button* | Live AI forecasts, nearest open shelters & `1070 / 112` helpline |
+| **Citizen 1** | `CITIZEN` | `+919876543210` | Subscribed in `RED` Bellandur Lake Basin |
+| **Citizen 2** | `CITIZEN` | `citizen.deepa@example.com` | Subscribed within 2km buffer of `RED` Bellandur zone |
+| **Citizen 3** | `CITIZEN` | `+919876543212` | Subscribed in `ORANGE` Koramangala 4th Block Valley |
+| **BMSCE Demo Zone** | *(Geo)* | `12.9410, 77.5655` | `ORANGE` Basavanagudi — BMS College Catchment |
+| **Public Visitor** | *(No Login)* | *Zero-Login Button* | Live Open-Meteo weather, geofenced advisories, shelters & helpline |
