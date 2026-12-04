@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from geoalchemy2 import Geography
 from geoalchemy2.functions import (
     ST_AsGeoJSON,
@@ -21,7 +22,7 @@ from geoalchemy2.functions import (
 from sqlalchemy import cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import require_role
+from app.auth import decode_access_token, require_role
 from app.database import get_db
 from app.models import (
     AuditLog,
@@ -37,6 +38,8 @@ from app.models import (
 from app.schemas import (
     AlertDispatchRequest,
     AuditLogOut,
+    CitizenSosRequest,
+    CitizenSosResponse,
     FloodZoneOut,
     MapStateResponse,
     SendZoneAlertResponse,
@@ -582,3 +585,98 @@ async def get_audit_logs(
     result = await db.execute(stmt)
     logs = result.scalars().all()
     return [AuditLogOut.model_validate(log) for log in logs]
+
+
+# ==============================================================================
+# 7. POST /sos (Citizen Emergency SOS Dispatch to Admin Command Center)
+# ==============================================================================
+
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+@router.post(
+    "/sos",
+    response_model=CitizenSosResponse,
+    summary="Trigger Citizen Emergency SOS with live GPS location and details to Admin",
+)
+async def trigger_citizen_sos(
+    payload: CitizenSosRequest,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Logs an emergency SOS request in `audit_logs` and broadcasts a live
+    `CITIZEN_SOS_ALERT` event to connected Admin Command Center clients.
+    Works for both OTP-verified citizens and unauthenticated public visitors.
+    """
+    actor_user: Optional[User] = None
+    if credentials and credentials.credentials:
+        try:
+            token_data = decode_access_token(credentials.credentials)
+            user_id = token_data.get("user_id")
+            if user_id:
+                res = await db.execute(select(User).where(User.id == uuid.UUID(str(user_id))))
+                actor_user = res.scalar_one_or_none()
+        except Exception:
+            actor_user = None
+
+    citizen_contact = (
+        (actor_user.contact if actor_user else None)
+        or (payload.contact.strip() if payload.contact else None)
+        or "Public Visitor"
+    )
+    now_utc = datetime.now(timezone.utc)
+    sos_id = uuid.uuid4()
+
+    coords_label = (
+        f"{payload.lat:.5f},{payload.lng:.5f}"
+        if payload.lat is not None and payload.lng is not None
+        else "unknown"
+    )
+    target_summary = f"SOS:{citizen_contact}@{coords_label}"
+    if payload.nearest_zone_name:
+        target_summary = f"{target_summary}|{payload.nearest_zone_name}"
+
+    audit = AuditLog(
+        actor_id=actor_user.id if actor_user else None,
+        actor_role=actor_user.role if actor_user else UserRole.CITIZEN,
+        action="CITIZEN_SOS_TRIGGERED",
+        target_id=target_summary[:255],
+    )
+    db.add(audit)
+    await db.commit()
+
+    await ws_manager.broadcast({
+        "event": "CITIZEN_SOS_ALERT",
+        "data": {
+            "sos_id": str(sos_id),
+            "citizen_contact": citizen_contact,
+            "user_id": str(actor_user.id) if actor_user else None,
+            "lat": payload.lat,
+            "lng": payload.lng,
+            "nearest_shelter_name": payload.nearest_shelter_name,
+            "nearest_zone_name": payload.nearest_zone_name,
+            "nearest_zone_color": payload.nearest_zone_color,
+            "note": payload.note or "Emergency SOS triggered from Citizen Portal",
+            "timestamp": now_utc.isoformat(),
+        },
+    })
+
+    logger.warning(
+        "[CITIZEN SOS] Contact=%s | Coords=%s | Zone=%s (%s) | Shelter=%s",
+        citizen_contact,
+        coords_label,
+        payload.nearest_zone_name,
+        payload.nearest_zone_color,
+        payload.nearest_shelter_name,
+    )
+
+    return CitizenSosResponse(
+        sos_id=sos_id,
+        status="DISPATCHED",
+        citizen_contact=citizen_contact,
+        lat=payload.lat,
+        lng=payload.lng,
+        timestamp=now_utc,
+        message="Emergency SOS sent to Admin Command Center with your location and details.",
+    )

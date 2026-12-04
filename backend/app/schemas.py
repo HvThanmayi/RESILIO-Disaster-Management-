@@ -128,6 +128,10 @@ class ZoneAlertDispatchRequest(BaseModel):
     custom_message: Optional[str] = Field(default=None, max_length=1000)
 
 
+class AlertDispatchRequest(ZoneAlertDispatchRequest):
+    zone_id: uuid.UUID
+
+
 class SendZoneAlertResponse(BaseModel):
     dispatch: ZoneAlertDispatchOut
     nearest_shelter: str
@@ -154,3 +158,27 @@ class AuditLogOut(BaseModel):
     action: str
     target_id: str
     timestamp: datetime
+
+
+# ==============================================================================
+# CITIZEN SOS
+# ==============================================================================
+
+class CitizenSosRequest(BaseModel):
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    contact: Optional[str] = Field(default=None, max_length=255)
+    note: Optional[str] = Field(default=None, max_length=500)
+    nearest_shelter_name: Optional[str] = Field(default=None, max_length=255)
+    nearest_zone_name: Optional[str] = Field(default=None, max_length=255)
+    nearest_zone_color: Optional[str] = Field(default=None, max_length=32)
+
+
+class CitizenSosResponse(BaseModel):
+    sos_id: uuid.UUID
+    status: str
+    citizen_contact: str
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    timestamp: datetime
+    message: str

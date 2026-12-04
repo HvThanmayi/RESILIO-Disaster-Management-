@@ -27,11 +27,15 @@ export default function FloodMap({
   className = 'w-full h-full',
   onSelectShelter = null,
   onSelectZone = null,
+  highlightedZoneColor = null,
+  routePath = null,
+  selectedShelterId = null,
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const layersRef = useRef({
     zones: null,
+    route: null,
     shelters: null,
     user: null,
   });
@@ -58,6 +62,7 @@ export default function FloodMap({
     }).addTo(map);
 
     layersRef.current.zones = L.layerGroup().addTo(map);
+    layersRef.current.route = L.layerGroup().addTo(map);
     layersRef.current.shelters = L.layerGroup().addTo(map);
     layersRef.current.user = L.layerGroup().addTo(map);
 
@@ -83,6 +88,7 @@ export default function FloodMap({
     if (!map || !group) return;
 
     group.clearLayers();
+    const highlightedBounds = L.latLngBounds([]);
 
     floodZones.forEach((zone) => {
       if (!zone.geojson) return;
@@ -90,14 +96,20 @@ export default function FloodMap({
       const colorKey = zone.zone_color || 'GREEN';
       const styleConfig = ZONE_COLORS[colorKey] || ZONE_COLORS.GREEN;
       const probPct = Math.round((zone.flood_probability || 0) * 100);
+      const isHighlighted = !highlightedZoneColor || colorKey === highlightedZoneColor;
 
       const geoLayer = L.geoJSON(zone.geojson, {
         style: {
           color: styleConfig.color,
-          weight: 2,
-          opacity: 0.9,
+          weight: highlightedZoneColor && isHighlighted ? 4 : isHighlighted ? 2 : 1,
+          opacity: isHighlighted ? 0.95 : 0.28,
           fillColor: styleConfig.fillColor,
-          fillOpacity: styleConfig.fillOpacity,
+          fillOpacity:
+            highlightedZoneColor && isHighlighted
+              ? Math.min(0.68, styleConfig.fillOpacity + 0.22)
+              : isHighlighted
+              ? styleConfig.fillOpacity
+              : 0.08,
         },
       });
 
@@ -123,8 +135,56 @@ export default function FloodMap({
       }
 
       group.addLayer(geoLayer);
+
+      if (highlightedZoneColor && isHighlighted) {
+        const layerBounds = geoLayer.getBounds();
+        if (layerBounds.isValid()) {
+          highlightedBounds.extend(layerBounds);
+        }
+      }
     });
-  }, [floodZones, onSelectZone]);
+
+    if (highlightedZoneColor && highlightedBounds.isValid()) {
+      map.fitBounds(highlightedBounds, { padding: [45, 45], maxZoom: 14, animate: true });
+    }
+  }, [floodZones, onSelectZone, highlightedZoneColor]);
+
+  // Update Navigation Route Polyline Layer
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const group = layersRef.current.route;
+    if (!map || !group) return;
+
+    group.clearLayers();
+
+    if (routePath?.coordinates && routePath.coordinates.length >= 2) {
+      const halo = L.polyline(routePath.coordinates, {
+        color: '#ffffff',
+        weight: 8,
+        opacity: 0.9,
+        lineJoin: 'round',
+      });
+      const line = L.polyline(routePath.coordinates, {
+        color: '#2563EB',
+        weight: 5,
+        opacity: 0.95,
+        dashArray: routePath.isFallback ? '8 8' : undefined,
+        lineJoin: 'round',
+      });
+
+      if (routePath.destinationName) {
+        line.bindPopup(`<div class="p-1 text-xs font-bold text-slate-800">Route to ${routePath.destinationName}</div>`);
+      }
+
+      group.addLayer(halo);
+      group.addLayer(line);
+
+      const bounds = line.getBounds();
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15, animate: true });
+      }
+    }
+  }, [routePath]);
 
   // Update Shelters Layer (OPEN vs FULL)
   useEffect(() => {
@@ -138,7 +198,8 @@ export default function FloodMap({
       if (shelter.lat == null || shelter.lng == null) return;
 
       const isOpen = shelter.status === 'OPEN' && shelter.capacity_available > 0;
-      const markerColor = isOpen ? '#2563EB' : '#64748B';
+      const isSelected = selectedShelterId === shelter.id;
+      const markerColor = isSelected ? '#059669' : isOpen ? '#2563EB' : '#64748B';
       const pct = shelter.capacity_total > 0
         ? Math.round((shelter.capacity_used / shelter.capacity_total) * 100)
         : 0;
@@ -147,16 +208,17 @@ export default function FloodMap({
         className: 'shelter-custom-pin',
         html: `
           <div class="relative flex items-center justify-center">
-            <div class="w-8 h-8 rounded-full shadow-lg flex items-center justify-center text-white border-2 border-white" style="background-color: ${markerColor}">
+            ${isSelected ? `<div class="absolute w-11 h-11 rounded-full bg-emerald-400/40 animate-ping"></div>` : ''}
+            <div class="${isSelected ? 'w-10 h-10 ring-4 ring-emerald-300' : 'w-8 h-8'} rounded-full shadow-lg flex items-center justify-center text-white border-2 border-white" style="background-color: ${markerColor}">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
               </svg>
             </div>
-            ${isOpen ? `<span class="absolute -top-1 -right-1 flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-blue-500"></span></span>` : ''}
+            ${isOpen && !isSelected ? `<span class="absolute -top-1 -right-1 flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-blue-500"></span></span>` : ''}
           </div>
         `,
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
+        iconSize: isSelected ? [40, 40] : [32, 32],
+        iconAnchor: isSelected ? [20, 20] : [16, 16],
       });
 
       const marker = L.marker([shelter.lat, shelter.lng], { icon: customIcon });
@@ -184,7 +246,7 @@ export default function FloodMap({
 
       group.addLayer(marker);
     });
-  }, [shelters, onSelectShelter]);
+  }, [shelters, onSelectShelter, selectedShelterId]);
 
   // Update User Home / Current Location Marker
   useEffect(() => {

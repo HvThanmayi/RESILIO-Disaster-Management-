@@ -211,6 +211,36 @@ VALUES
             4326
         ),
         NULL
+    ),
+    -- Zone 6: Central-East drain corridor under warning (ORANGE)
+    (
+        '44444444-4444-4444-8444-444444444006',
+        'Indiranagar 100ft Drain Corridor',
+        'ORANGE',
+        68.0,
+        84.5,
+        0.74,
+        60,
+        ST_GeomFromText(
+            'POLYGON((77.6380 12.9680, 77.6520 12.9690, 77.6540 12.9820, 77.6400 12.9830, 77.6360 12.9750, 77.6380 12.9680))',
+            4326
+        ),
+        NULL
+    ),
+    -- Zone 7: Northern lake catchment under weather watch (YELLOW)
+    (
+        '44444444-4444-4444-8444-444444444007',
+        'Yelahanka Lake Watch Zone',
+        'YELLOW',
+        38.5,
+        46.0,
+        0.44,
+        90,
+        ST_GeomFromText(
+            'POLYGON((77.5880 13.0950, 77.6060 13.0970, 77.6080 13.1120, 77.5900 13.1130, 77.5850 13.1030, 77.5880 13.0950))',
+            4326
+        ),
+        NULL
     )
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name,
