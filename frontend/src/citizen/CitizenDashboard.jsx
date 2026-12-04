@@ -8,19 +8,26 @@ import {
   BellRing,
   Building2,
   CheckCircle2,
+  Cloud,
+  CloudDrizzle,
+  CloudLightning,
   CloudRain,
+  CloudSun,
   Clock,
   Compass,
   Droplets,
   ExternalLink,
+  Gauge,
   LocateFixed,
   LogIn,
   LogOut,
   MapPin,
+  Moon,
   Navigation,
   PhoneCall,
   RefreshCw,
   ShieldCheck,
+  Sun,
   Thermometer,
   Wifi,
   WifiOff,
@@ -95,16 +102,149 @@ function formatGeoError(err) {
 }
 
 function describeWeatherCode(code) {
-  if (code == null) return 'Live Monsoon Monitoring';
+  if (code == null) return 'Live Weather Telemetry';
   if (code === 0) return 'Clear Sky';
+  if (code === 1) return 'Mainly Clear';
   if (code <= 3) return 'Partly Cloudy';
   if (code <= 48) return 'Fog / Mist';
   if (code <= 57) return 'Light Drizzle';
-  if (code <= 67) return 'Moderate to Heavy Rain';
+  if (code <= 67) return 'Light to Moderate Rain';
   if (code <= 77) return 'Precipitation';
   if (code <= 82) return 'Rain Showers';
   if (code >= 95) return 'Thunderstorm';
   return 'Active Rainfall';
+}
+
+function pointInRing(lat, lng, ring) {
+  if (!Array.isArray(ring) || ring.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]; // GeoJSON: [lng, lat]
+    const [xj, yj] = ring[j];
+    const intersect =
+      yi > lat !== yj > lat &&
+      lng < ((xj - xi) * (lat - yi)) / (yj - yi || 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function findActiveDemoZone(lat, lng, floodZones = []) {
+  if (lat == null || lng == null || !Array.isArray(floodZones)) return null;
+  const matching = floodZones.filter((z) => {
+    if (!['RED', 'ORANGE', 'YELLOW'].includes(z.zone_color)) return false;
+    const geom = z.geojson;
+    if (!geom) return false;
+    if (geom.type === 'Polygon' && Array.isArray(geom.coordinates?.[0])) {
+      return pointInRing(lat, lng, geom.coordinates[0]);
+    }
+    if (geom.type === 'MultiPolygon' && Array.isArray(geom.coordinates)) {
+      return geom.coordinates.some((poly) => Array.isArray(poly?.[0]) && pointInRing(lat, lng, poly[0]));
+    }
+    return false;
+  });
+  if (!matching.length) return null;
+  return [...matching].sort(
+    (a, b) => (COLOR_WEIGHT[b.zone_color] || 0) - (COLOR_WEIGHT[a.zone_color] || 0)
+  )[0];
+}
+
+function formatHourLabel(isoTime) {
+  if (!isoTime) return '--';
+  const parsed = new Date(isoTime);
+  if (Number.isNaN(parsed.getTime())) return '--';
+  return parsed.toLocaleTimeString([], { hour: 'numeric' });
+}
+
+function HourlyWeatherIcon({ code, className = 'w-4 h-4' }) {
+  if (code == null || code <= 1) return <Sun className={`${className} text-amber-300`} />;
+  if (code <= 3) return <CloudSun className={`${className} text-amber-200`} />;
+  if (code <= 48) return <Cloud className={`${className} text-slate-200`} />;
+  if (code <= 57) return <CloudDrizzle className={`${className} text-sky-200`} />;
+  if (code >= 95) return <CloudLightning className={`${className} text-amber-300`} />;
+  return <CloudRain className={`${className} text-sky-200`} />;
+}
+
+function WeatherIllustration({ code, isDay = 1 }) {
+  const isNight = isDay === 0;
+  const isClear = code == null || code <= 1;
+  const isPartlyCloudy = code != null && code >= 2 && code <= 3;
+  const isThunder = code != null && code >= 95;
+  const isRain = code != null && code >= 51 && code < 95;
+
+  if (isThunder) {
+    return (
+      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
+        <path
+          d="M28 58h42a13 13 0 0 0 2-25.8A18 18 0 0 0 37 28a14 14 0 0 0-9 30Z"
+          fill="#E2E8F0"
+          fillOpacity="0.95"
+        />
+        <path d="M49 56l-8 14h8l-4 14 14-18h-8l5-10Z" fill="#FACC15" />
+      </svg>
+    );
+  }
+
+  if (isRain) {
+    return (
+      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
+        <path
+          d="M27 56h43a13 13 0 0 0 2-25.8A18 18 0 0 0 36 26a14 14 0 0 0-9 30Z"
+          fill="#F1F5F9"
+          fillOpacity="0.95"
+        />
+        <line x1="34" y1="64" x2="30" y2="75" stroke="#7DD3FC" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="48" y1="64" x2="44" y2="77" stroke="#7DD3FC" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="62" y1="64" x2="58" y2="75" stroke="#7DD3FC" strokeWidth="3.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (isClear && isNight) {
+    return (
+      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
+        <path
+          d="M56 20a24 24 0 1 0 22 33.5A20 20 0 0 1 56 20Z"
+          fill="#FDE68A"
+        />
+        <circle cx="70" cy="24" r="2.5" fill="#FEF3C7" />
+        <circle cx="24" cy="30" r="2" fill="#FEF3C7" />
+        <circle cx="76" cy="40" r="1.8" fill="#FEF3C7" />
+      </svg>
+    );
+  }
+
+  if (isClear) {
+    return (
+      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
+        <circle cx="48" cy="48" r="22" fill="#FDE047" />
+        <circle cx="48" cy="48" r="29" fill="#FEF08A" fillOpacity="0.25" />
+      </svg>
+    );
+  }
+
+  if (isPartlyCloudy && !isNight) {
+    return (
+      <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
+        <circle cx="36" cy="36" r="15" fill="#FDE047" />
+        <path
+          d="M31 66h39a12 12 0 0 0 1.8-23.8A16 16 0 0 0 40 39a13 13 0 0 0-9 27Z"
+          fill="#FFFFFF"
+          fillOpacity="0.95"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 96 96" className="w-20 h-20 drop-shadow-lg flex-shrink-0" aria-hidden="true">
+      <path
+        d="M27 62h43a13 13 0 0 0 2-25.8A18 18 0 0 0 36 32a14 14 0 0 0-9 30Z"
+        fill="#F8FAFC"
+        fillOpacity="0.95"
+      />
+    </svg>
+  );
 }
 
 function haversineMeters(lat1, lon1, lat2, lon2) {
@@ -212,25 +352,73 @@ export default function CitizenDashboard() {
 
   const fetchCurrentWeather = useCallback(async (lat, lng) => {
     try {
-      const url =
+      const weatherUrl =
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
-        `&current=temperature_2m,relative_humidity_2m,precipitation,rain,wind_speed_10m,weather_code`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
+        `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,pressure_msl,uv_index` +
+        `&hourly=temperature_2m,weather_code,precipitation_probability` +
+        `&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_hours=8`;
+
+      const geocodeUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=14`;
+
+      const [weatherRes, geoRes] = await Promise.allSettled([
+        fetch(weatherUrl),
+        fetch(geocodeUrl, { headers: { Accept: 'application/json' } }),
+      ]);
+
+      let resolvedLocationName = null;
+      if (geoRes.status === 'fulfilled' && geoRes.value.ok) {
+        try {
+          const geoData = await geoRes.value.json();
+          const addr = geoData?.address || {};
+          const area = addr.suburb || addr.neighbourhood || addr.quarter || addr.city_district;
+          const city = addr.city || addr.town || addr.village || addr.state_district || addr.state;
+          if (area && city && area !== city) {
+            resolvedLocationName = `${area}, ${city}`;
+          } else {
+            resolvedLocationName = city || area || geoData?.name || null;
+          }
+        } catch {
+          resolvedLocationName = null;
+        }
+      }
+
+      if (weatherRes.status === 'fulfilled' && weatherRes.value.ok) {
+        const data = await weatherRes.value.json();
         if (data?.current) {
-          setCurrentWeather({
+          const hourlyTimes = data.hourly?.time || [];
+          const hourlyTemps = data.hourly?.temperature_2m || [];
+          const hourlyCodes = data.hourly?.weather_code || [];
+          const hourlyProbs = data.hourly?.precipitation_probability || [];
+
+          const hourly = hourlyTimes.slice(0, 8).map((t, idx) => ({
+            time: t,
+            label: idx === 0 ? 'Now' : formatHourLabel(t),
+            temp: hourlyTemps[idx],
+            code: hourlyCodes[idx],
+            precipProb: hourlyProbs[idx] ?? 0,
+          }));
+
+          setCurrentWeather((prev) => ({
             temperature_c: data.current.temperature_2m,
+            apparent_c: data.current.apparent_temperature,
+            high_c: data.daily?.temperature_2m_max?.[0] ?? null,
+            low_c: data.daily?.temperature_2m_min?.[0] ?? null,
             humidity_pct: data.current.relative_humidity_2m,
-            precipitation_mm: data.current.precipitation ?? data.current.rain ?? 0,
+            precipitation_mm: data.current.precipitation ?? 0,
             wind_kmh: data.current.wind_speed_10m,
+            pressure_hpa: data.current.pressure_msl,
+            uv_index: data.current.uv_index,
+            is_day: data.current.is_day ?? 1,
+            weather_code: data.current.weather_code,
             condition: describeWeatherCode(data.current.weather_code),
+            hourly,
+            locationName: resolvedLocationName || prev?.locationName || 'Bengaluru, Karnataka',
             updated_at: data.current.time,
-          });
+          }));
         }
       }
     } catch (err) {
-      console.warn('Open-Meteo live weather unavailable, using sensor telemetry:', err);
+      console.warn('Open-Meteo live weather unavailable:', err);
     }
   }, []);
 
@@ -556,6 +744,51 @@ export default function CitizenDashboard() {
     return { counts, peakRain, avgRain, totalZones: approvedZones.length };
   }, [mapState.flood_zones, approvedZones]);
 
+  // Detect if user's current coordinate falls inside an active RED/ORANGE/YELLOW demo flood zone
+  const activeUserZone = useMemo(() => {
+    const lat = userLocation?.lat ?? 12.9716;
+    const lng = userLocation?.lng ?? 77.5946;
+    return findActiveDemoZone(lat, lng, mapState.flood_zones);
+  }, [userLocation?.lat, userLocation?.lng, mapState.flood_zones]);
+
+  const weatherCardTheme = useMemo(() => {
+    if (activeUserZone?.zone_color === 'RED') {
+      return {
+        gradient: 'from-red-600 via-rose-700 to-slate-900',
+        badge: 'bg-red-950/60 border-red-300/40 text-red-100',
+      };
+    }
+    if (activeUserZone?.zone_color === 'ORANGE') {
+      return {
+        gradient: 'from-orange-500 via-amber-600 to-slate-900',
+        badge: 'bg-orange-950/50 border-orange-200/40 text-orange-50',
+      };
+    }
+    if (activeUserZone?.zone_color === 'YELLOW') {
+      return {
+        gradient: 'from-amber-500 via-amber-600 to-slate-800',
+        badge: 'bg-amber-950/50 border-amber-200/40 text-amber-50',
+      };
+    }
+    const isNightOrRain =
+      currentWeather?.is_day === 0 ||
+      (currentWeather?.weather_code != null && currentWeather.weather_code >= 51);
+    if (isNightOrRain) {
+      return {
+        gradient: 'from-slate-800 via-indigo-900 to-slate-950',
+        badge: 'bg-white/15 border-white/25 text-sky-100',
+      };
+    }
+    return {
+      gradient: 'from-sky-500 via-blue-600 to-indigo-700',
+      badge: 'bg-white/20 border-white/30 text-white',
+    };
+  }, [activeUserZone?.zone_color, currentWeather?.is_day, currentWeather?.weather_code]);
+
+  const displayPrecipMmh = activeUserZone
+    ? Number(activeUserZone.rainfall_mmh ?? 0)
+    : Number(currentWeather?.precipitation_mm ?? 0);
+
   const currentBanner = ZONE_BANNER_STYLES[aiForecast?.zone_color || 'GREEN'] || ZONE_BANNER_STYLES.GREEN;
   const probPct = Math.round((aiForecast?.flood_probability || 0) * 100);
   const recentAlerts = mapState.recent_alerts || [];
@@ -751,125 +984,192 @@ export default function CitizenDashboard() {
           <div className="max-w-6xl mx-auto space-y-6">
             {/* Side-by-Side Cards: Current Weather | AI Predictions Approved by Admin */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-              {/* LEFT CARD: CURRENT WEATHER */}
-              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
-                        <CloudRain className="w-5 h-5" />
+              {/* LEFT CARD: MODERN ATMOSPHERIC WEATHER DASHBOARD */}
+              <section className="rounded-2xl shadow-lg overflow-hidden border border-slate-200/80 bg-white flex flex-col justify-between">
+                {/* Dynamic Sky-Tone Atmospheric Hero */}
+                <div className={`bg-gradient-to-br ${weatherCardTheme.gradient} text-white p-5 sm:p-6 space-y-5`}>
+                  {/* Header: Location + Live Status Pill */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-1.5 text-white/90 text-xs font-bold">
+                        <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="truncate">
+                          {currentWeather?.locationName || 'Bengaluru, Karnataka'}
+                        </span>
                       </div>
-                      <div>
-                        <h2 className="text-base font-black text-slate-900">Current Weather</h2>
-                        <p className="text-xs text-slate-500 font-medium">
-                          {currentWeather?.condition || 'Live Hydrological & Rain Telemetry'}
-                        </p>
-                      </div>
+                      <h2 className="text-lg font-black tracking-tight leading-tight">
+                        {currentWeather?.condition || 'Fetching Live Weather...'}
+                      </h2>
                     </div>
-                    <span className="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-[11px] font-bold">
-                      {userLocation
-                        ? `${userLocation.lat.toFixed(3)}, ${userLocation.lng.toFixed(3)}`
-                        : 'Bengaluru Basin'}
-                    </span>
+
+                    <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
+                      <span
+                        className={`px-2.5 py-1 rounded-full border text-[10px] font-bold uppercase tracking-wider backdrop-blur-md ${weatherCardTheme.badge}`}
+                      >
+                        {activeUserZone
+                          ? `${activeUserZone.zone_color} ZONE • ${activeUserZone.name.split('(')[0].trim()}`
+                          : userLocation
+                          ? 'GPS Synced • Open-Meteo Live'
+                          : 'Open-Meteo Live'}
+                      </span>
+                      <span className="text-[10px] font-mono text-white/75">
+                        {userLocation
+                          ? `${userLocation.lat.toFixed(3)}, ${userLocation.lng.toFixed(3)}`
+                          : '12.972, 77.595'}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Primary Weather Metrics */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
-                        <Thermometer className="w-3.5 h-3.5 text-orange-500" />
-                        <span>Temperature</span>
+                  {/* Hero Temperature & Custom SVG Weather Illustration */}
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="flex items-start leading-none">
+                        <span className="text-6xl font-black tracking-tighter">
+                          {currentWeather?.temperature_c != null
+                            ? Math.round(currentWeather.temperature_c)
+                            : '--'}
+                        </span>
+                        <span className="text-2xl font-bold mt-1.5 ml-0.5 text-white/90">&deg;C</span>
                       </div>
-                      <p className="text-xl font-black text-slate-900 mt-1">
-                        {currentWeather?.temperature_c != null
-                          ? `${Math.round(currentWeather.temperature_c)}°C`
-                          : '--'}
+                      <p className="text-xs font-semibold text-white/85 mt-2">
+                        {currentWeather?.apparent_c != null
+                          ? `Feels like ${Math.round(currentWeather.apparent_c)}°`
+                          : 'Live ambient reading'}
+                        {currentWeather?.high_c != null && currentWeather?.low_c != null && (
+                          <span className="ml-2 text-white/75">
+                            &bull; H: {Math.round(currentWeather.high_c)}&deg; L:{' '}
+                            {Math.round(currentWeather.low_c)}&deg;
+                          </span>
+                        )}
                       </p>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
-                        <Droplets className="w-3.5 h-3.5 text-blue-600" />
+                    <WeatherIllustration
+                      code={currentWeather?.weather_code}
+                      isDay={currentWeather?.is_day ?? 1}
+                    />
+                  </div>
+
+                  {/* Next 6–8 Hours Forecast Strip */}
+                  {currentWeather?.hourly?.length > 0 && (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {currentWeather.hourly.map((hr) => (
+                        <div
+                          key={hr.time}
+                          className="flex-shrink-0 min-w-[64px] px-2.5 py-2 rounded-xl bg-white/15 backdrop-blur-md border border-white/20 flex flex-col items-center gap-1 text-center"
+                        >
+                          <span className="text-[10px] font-bold text-white/80">{hr.label}</span>
+                          <HourlyWeatherIcon code={hr.code} className="w-4 h-4" />
+                          <span className="text-[10px] font-semibold text-sky-200">
+                            {hr.precipProb}%
+                          </span>
+                          <span className="text-xs font-black">
+                            {hr.temp != null ? `${Math.round(hr.temp)}°` : '--'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 4-Metric Glass Tiles */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-3 rounded-xl bg-white/15 backdrop-blur-md border border-white/20">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/80">
+                        <Droplets className="w-3.5 h-3.5 text-sky-200" />
                         <span>Humidity</span>
                       </div>
-                      <p className="text-xl font-black text-slate-900 mt-1">
+                      <p className="text-lg font-black mt-1">
                         {currentWeather?.humidity_pct != null
                           ? `${Math.round(currentWeather.humidity_pct)}%`
                           : '--'}
                       </p>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
-                        <Wind className="w-3.5 h-3.5 text-teal-600" />
+                    <div className="p-3 rounded-xl bg-white/15 backdrop-blur-md border border-white/20">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/80">
+                        <Wind className="w-3.5 h-3.5 text-teal-200" />
                         <span>Wind</span>
                       </div>
-                      <p className="text-xl font-black text-slate-900 mt-1">
+                      <p className="text-lg font-black mt-1">
                         {currentWeather?.wind_kmh != null
                           ? `${Math.round(currentWeather.wind_kmh)} km/h`
                           : '--'}
                       </p>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
-                        <CloudRain className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Peak Rain</span>
+                    <div className="p-3 rounded-xl bg-white/15 backdrop-blur-md border border-white/20">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/80">
+                        <CloudRain className="w-3.5 h-3.5 text-indigo-200" />
+                        <span>Precipitation</span>
                       </div>
-                      <p className="text-xl font-black text-slate-900 mt-1">
-                        {weatherSummary.peakRain.toFixed(1)}{' '}
-                        <span className="text-xs font-bold text-slate-500">mm/h</span>
+                      <p className="text-lg font-black mt-1">
+                        {displayPrecipMmh.toFixed(1)}{' '}
+                        <span className="text-[11px] font-bold text-white/80">mm/h</span>
                       </p>
                     </div>
-                  </div>
 
-                  {/* Basin Sensor Breakdown */}
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-700">
-                        Monitored Catchments ({weatherSummary.totalZones})
-                      </span>
-                      <span className="font-mono text-slate-600">
-                        Avg Rainfall: {weatherSummary.avgRain.toFixed(1)} mm/h
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-4 gap-2 text-center">
-                      {ZONE_TIERS.map((tier) => (
-                        <div
-                          key={tier}
-                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold ${ZONE_BANNER_STYLES[tier].card}`}
-                        >
-                          <div>{tier}</div>
-                          <div className="text-sm font-black">{weatherSummary.counts[tier]}</div>
-                        </div>
-                      ))}
+                    <div className="p-3 rounded-xl bg-white/15 backdrop-blur-md border border-white/20">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/80">
+                        <Gauge className="w-3.5 h-3.5 text-amber-200" />
+                        <span>Pressure</span>
+                      </div>
+                      <p className="text-lg font-black mt-1 leading-tight">
+                        {currentWeather?.pressure_hpa != null
+                          ? `${Math.round(currentWeather.pressure_hpa)}`
+                          : '--'}{' '}
+                        <span className="text-[10px] font-bold text-white/80">hPa</span>
+                      </p>
+                      {currentWeather?.uv_index != null && (
+                        <p className="text-[10px] text-white/75 font-semibold">
+                          UV {Math.round(currentWeather.uv_index)}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* OTP Subscription Status Strip */}
-                {isCitizen ? (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                {/* Compact Monitored Catchments & OTP Alert Subscription Footer */}
+                <div className="p-4 bg-white space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-slate-700">
+                      Monitored Catchments ({weatherSummary.totalZones})
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {ZONE_TIERS.map((tier) => (
+                        <span
+                          key={tier}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${ZONE_BANNER_STYLES[tier].card}`}
+                        >
+                          <span>{tier}</span>
+                          <span className="font-black">{weatherSummary.counts[tier]}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {isCitizen ? (
+                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-900 font-bold">
                       <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                      <span>Subscribed to SMS &amp; Email Zone Alerts ({user?.contact})</span>
+                      <span className="truncate">
+                        Subscribed to SMS &amp; Email Zone Alerts ({user?.contact})
+                      </span>
                     </div>
-                  </div>
-                ) : (
-                  <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2 text-blue-900 font-semibold">
-                      <BellRing className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                      <span>Sign in with OTP to receive instant 2km zone alerts.</span>
+                  ) : (
+                    <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2 text-blue-900 font-semibold">
+                        <BellRing className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                        <span>Sign in with OTP to receive instant 2km zone alerts.</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={exitPublicPortal}
+                        className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex-shrink-0 transition-colors"
+                      >
+                        Verify OTP
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={exitPublicPortal}
-                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex-shrink-0 transition-colors"
-                    >
-                      Verify OTP
-                    </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </section>
 
               {/* RIGHT CARD: AI PREDICTIONS APPROVED BY ADMIN */}
