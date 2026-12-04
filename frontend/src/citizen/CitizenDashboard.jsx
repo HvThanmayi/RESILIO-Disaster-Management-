@@ -781,7 +781,7 @@ export default function CitizenDashboard() {
     } catch (err) {
       setSosStatus({
         type: 'error',
-        message: err.message || 'Unable to send SOS right now. Call 1070 or 112 immediately.',
+        message: err.message || 'Unable to send SOS right now. Use Call Emergency Helpline above immediately.',
       });
     } finally {
       setSosSending(false);
@@ -958,19 +958,11 @@ export default function CitizenDashboard() {
           </button>
 
           <a
-            href="tel:1070"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow-sm transition-colors"
+            href="tel:112"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white text-xs font-bold shadow-sm transition-all"
           >
             <PhoneCall className="w-3.5 h-3.5" />
-            <span>Helpline (1070)</span>
-          </a>
-
-          <a
-            href="tel:112"
-            className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-colors"
-          >
-            <PhoneCall className="w-3.5 h-3.5 text-red-400" />
-            <span>Emergency (112)</span>
+            <span>Call Emergency Helpline</span>
           </a>
 
           <button
@@ -1345,7 +1337,7 @@ export default function CitizenDashboard() {
                         <p className="font-bold text-slate-900">Standard Preparedness Tips</p>
                         <ul className="space-y-1.5 list-disc list-inside text-slate-600">
                           <li>Keep local storm drains clear and monitor hourly rain updates.</li>
-                          <li>Save emergency helplines <strong>1070</strong> / <strong>112</strong> for rapid access.</li>
+                          <li>Use <strong>Call Emergency Helpline</strong> above for rapid rescue dispatch.</li>
                           <li>Use <strong>Near By Shelter</strong> below to preview evacuation routes anytime.</li>
                         </ul>
                       </div>
@@ -1421,25 +1413,27 @@ export default function CitizenDashboard() {
             )}
           </div>
 
-          {/* FLOATING BLINKING RED ROUND SOS BUTTON ON FIRST PAGE */}
-          <div className="fixed bottom-6 right-6 z-40 flex flex-col items-center gap-1.5">
-            <div className="relative flex items-center justify-center">
-              <span className="absolute inline-flex h-24 w-24 rounded-full bg-red-500 opacity-60 animate-ping" />
-              <button
-                type="button"
-                onClick={handleTriggerSos}
-                disabled={sosSending}
-                aria-label="Send Emergency SOS to Admin"
-                title="Send Emergency SOS with your live location to Admin"
-                className="relative w-20 h-20 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 text-white font-black text-xl tracking-wider border-4 border-white shadow-2xl shadow-red-600/50 flex items-center justify-center animate-pulse transition-transform cursor-pointer disabled:opacity-70"
-              >
-                {sosSending ? '...' : 'SOS'}
-              </button>
+          {/* FLOATING BLINKING RED ROUND SOS BUTTON (ONLY INSIDE ACTIVE HAZARD ZONES) */}
+          {isInHazardZone && (
+            <div className="fixed bottom-6 right-6 z-40 flex flex-col items-center gap-1.5">
+              <div className="relative flex items-center justify-center">
+                <span className="absolute inline-flex h-24 w-24 rounded-full bg-red-500 opacity-60 animate-ping" />
+                <button
+                  type="button"
+                  onClick={handleTriggerSos}
+                  disabled={sosSending}
+                  aria-label="Send Emergency SOS to Admin"
+                  title="Send Emergency SOS with your live location to Admin"
+                  className="relative w-20 h-20 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 text-white font-black text-xl tracking-wider border-4 border-white shadow-2xl shadow-red-600/50 flex items-center justify-center animate-pulse transition-transform cursor-pointer disabled:opacity-70"
+                >
+                  {sosSending ? '...' : 'SOS'}
+                </button>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-slate-900/85 text-white text-[10px] font-bold shadow">
+                Emergency SOS
+              </span>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-slate-900/85 text-white text-[10px] font-bold shadow">
-              Emergency SOS
-            </span>
-          </div>
+          )}
         </main>
       ) : (
         /* ==================================================================== */
@@ -1668,20 +1662,13 @@ export default function CitizenDashboard() {
             </div>
 
             {/* C. PERSISTENT BOTTOM EMERGENCY HELPLINE BAR */}
-            <div className="pt-3 border-t border-slate-200 grid grid-cols-2 gap-2">
-              <a
-                href="tel:1070"
-                className="py-2.5 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 transition-colors"
-              >
-                <PhoneCall className="w-3.5 h-3.5" />
-                <span>Helpline 1070</span>
-              </a>
+            <div className="pt-3 border-t border-slate-200">
               <a
                 href="tel:112"
-                className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md transition-colors"
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-md shadow-red-600/20 transition-all"
               >
-                <PhoneCall className="w-3.5 h-3.5 text-red-400" />
-                <span>Emergency 112</span>
+                <PhoneCall className="w-3.5 h-3.5" />
+                <span>Call Emergency Helpline</span>
               </a>
             </div>
           </aside>

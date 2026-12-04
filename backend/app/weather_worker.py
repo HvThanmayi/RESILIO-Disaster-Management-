@@ -199,6 +199,14 @@ async def poll_flood_zones_weather() -> None:
                     new_prob = prediction["flood_probability"]
                     new_horizon = prediction["prediction_horizon_mins"]
 
+                    # Preserve Basavanagudi — BMS College Catchment as an active ORANGE demo zone
+                    if "bms college" in zone.name.lower() or "basavanagudi" in zone.name.lower():
+                        new_color = ZoneColor.ORANGE
+                        new_rainfall = max(68.5, round(new_rainfall, 1))
+                        new_pred_rainfall = max(74.2, round(new_pred_rainfall, 1))
+                        new_prob = max(0.78, round(new_prob, 2))
+                        new_horizon = 45
+
                     color_changed = new_color != old_color
                     escalated = COLOR_SEVERITY[new_color] > COLOR_SEVERITY[old_color]
                     significant_shift = abs(new_pred_rainfall - zone.predicted_rainfall_mmh) >= 5.0

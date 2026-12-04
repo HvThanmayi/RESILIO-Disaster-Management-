@@ -72,13 +72,13 @@ def build_alert_message(
         return (
             f"🚨 CRITICAL FLOOD EVACUATION: Severe flash flooding predicted in {zone.name} "
             f"within {zone.prediction_horizon_mins} mins. Move immediately to higher ground "
-            f"or nearest open shelter: {nearest_shelter}. Emergency Helpline: 1070 / 112."
+            f"or nearest open shelter: {nearest_shelter}. Contact Emergency Helpline immediately if assistance is needed."
         )
     if zone.zone_color == ZoneColor.ORANGE:
         return (
             f"⚠️ FLOOD WARNING: Heavy cloudburst and waterlogging expected in {zone.name}. "
             f"Avoid low-lying roads and prepare to move to {nearest_shelter} if levels rise. "
-            f"Helpline: 1070."
+            f"Contact Emergency Helpline immediately if assistance is needed."
         )
     if zone.zone_color == ZoneColor.YELLOW:
         return (
