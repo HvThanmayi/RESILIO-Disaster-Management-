@@ -135,6 +135,7 @@ export default function SlidingAuthPortal() {
   // Citizen OTP Flow States
   const [citizenContact, setCitizenContact] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [citizenDemoOtp, setCitizenDemoOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [citizenLoading, setCitizenLoading] = useState(false);
   const [citizenError, setCitizenError] = useState('');
@@ -143,6 +144,7 @@ export default function SlidingAuthPortal() {
   const [officialId, setOfficialId] = useState('');
   const [officialPassword, setOfficialPassword] = useState('');
   const [officialOtp, setOfficialOtp] = useState('');
+  const [officialDemoOtp, setOfficialDemoOtp] = useState('');
   const [officialOtpSent, setOfficialOtpSent] = useState(false);
   const [officialLoading, setOfficialLoading] = useState(false);
   const [officialError, setOfficialError] = useState('');
@@ -188,12 +190,11 @@ export default function SlidingAuthPortal() {
   // 1. CITIZEN SEND OTP HANDLER
   // ============================================================================
 
-  const handleSendOtp = async (e) => {
-    e.preventDefault();
-
+  const requestCitizenOtp = async (contactValue, autoFillDemoOtp = false) => {
     setCitizenError('');
 
-    if (!citizenContact.trim()) {
+    const trimmedContact = contactValue.trim();
+    if (!trimmedContact) {
       setCitizenError(
         'Please enter a valid mobile number or email address.'
       );
@@ -209,14 +210,16 @@ export default function SlidingAuthPortal() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          contact: citizenContact.trim(),
+          contact: trimmedContact,
         }),
       });
 
-      await parseApiResponse(res);
+      const data = await parseApiResponse(res);
+      const returnedDemoOtp = data?.demo_otp || '';
 
+      setCitizenDemoOtp(returnedDemoOtp);
       setOtpSent(true);
-      setOtpCode('');
+      setOtpCode(autoFillDemoOtp ? (returnedDemoOtp || '123456') : '');
     } catch (err) {
       setCitizenError(
         err instanceof TypeError
@@ -226,6 +229,17 @@ export default function SlidingAuthPortal() {
     } finally {
       setCitizenLoading(false);
     }
+  };
+
+  const handleSendOtp = async (e) => {
+    e.preventDefault();
+    await requestCitizenOtp(citizenContact, false);
+  };
+
+  const handleDemoCitizenFill = async () => {
+    const demoContact = '+919876543210';
+    setCitizenContact(demoContact);
+    await requestCitizenOtp(demoContact, true);
   };
 
   // ============================================================================
@@ -297,12 +311,15 @@ export default function SlidingAuthPortal() {
   // Badge ID + Password -> Backend validates credentials -> OTP dispatched
   // ============================================================================
 
-  const handleOfficialSendOtp = async (e) => {
-    e.preventDefault();
-
+  const requestOfficialOtp = async (
+    badgeValue,
+    passwordValue,
+    autoFillDemoOtp = false
+  ) => {
     setOfficialError('');
 
-    if (!officialId.trim() || !officialPassword) {
+    const normalizedId = badgeValue.trim().toUpperCase();
+    if (!normalizedId || !passwordValue) {
       setOfficialError(
         'Please supply Admin Badge ID and password.'
       );
@@ -318,14 +335,16 @@ export default function SlidingAuthPortal() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          official_id: officialId.trim().toUpperCase(),
-          password: officialPassword,
+          official_id: normalizedId,
+          password: passwordValue,
         }),
       });
 
-      await parseApiResponse(res);
+      const data = await parseApiResponse(res);
+      const returnedDemoOtp = data?.demo_otp || '';
 
-      setOfficialOtp('');
+      setOfficialDemoOtp(returnedDemoOtp);
+      setOfficialOtp(autoFillDemoOtp ? (returnedDemoOtp || '123456') : '');
       setOfficialOtpSent(true);
     } catch (err) {
       setOfficialError(
@@ -336,6 +355,19 @@ export default function SlidingAuthPortal() {
     } finally {
       setOfficialLoading(false);
     }
+  };
+
+  const handleOfficialSendOtp = async (e) => {
+    e.preventDefault();
+    await requestOfficialOtp(officialId, officialPassword, false);
+  };
+
+  const handleDemoAdminFill = async () => {
+    const demoId = 'ADM-1001';
+    const demoPwd = 'ResilioPass@2026';
+    setOfficialId(demoId);
+    setOfficialPassword(demoPwd);
+    await requestOfficialOtp(demoId, demoPwd, true);
   };
 
   // ============================================================================
@@ -394,6 +426,7 @@ export default function SlidingAuthPortal() {
   const handleBackToOfficialCredentials = () => {
     setOfficialError('');
     setOfficialOtp('');
+    setOfficialDemoOtp('');
     setOfficialOtpSent(false);
   };
 
@@ -640,6 +673,15 @@ export default function SlidingAuthPortal() {
                       </>
                     )}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDemoCitizenFill}
+                    disabled={citizenLoading}
+                    className="w-full py-2 px-3 bg-slate-50 hover:bg-sky-50 border border-slate-200 hover:border-sky-200 text-slate-600 hover:text-sky-700 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <span>Demo Auto-Fill (Citizen: +919876543210)</span>
+                  </button>
                 </form>
               ) : (
                 /* Step B: Verify OTP Form */
@@ -658,6 +700,7 @@ export default function SlidingAuthPortal() {
                       onClick={() => {
                         setOtpSent(false);
                         setOtpCode('');
+                        setCitizenDemoOtp('');
                         setCitizenError('');
                       }}
                       className="text-blue-700 hover:text-blue-900 font-bold underline text-[11px]"
@@ -667,9 +710,20 @@ export default function SlidingAuthPortal() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Enter 6-Digit Code
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Enter 6-Digit Code
+                      </label>
+                      {citizenDemoOtp && (
+                        <button
+                          type="button"
+                          onClick={() => setOtpCode(citizenDemoOtp)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 transition-colors"
+                        >
+                          Demo OTP: <span className="font-mono">{citizenDemoOtp}</span>
+                        </button>
+                      )}
+                    </div>
 
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
@@ -812,6 +866,15 @@ export default function SlidingAuthPortal() {
                       </>
                     )}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDemoAdminFill}
+                    disabled={officialLoading}
+                    className="w-full py-2 px-3 bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 text-slate-600 hover:text-emerald-700 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <span>Demo Auto-Fill (Admin: ADM-1001)</span>
+                  </button>
                 </form>
               ) : (
                 /* ============================================================
@@ -845,9 +908,20 @@ export default function SlidingAuthPortal() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      MFA Verification Code
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        MFA Verification Code
+                      </label>
+                      {officialDemoOtp && (
+                        <button
+                          type="button"
+                          onClick={() => setOfficialOtp(officialDemoOtp)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                        >
+                          Demo OTP: <span className="font-mono">{officialDemoOtp}</span>
+                        </button>
+                      )}
+                    </div>
 
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
