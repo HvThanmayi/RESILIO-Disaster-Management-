@@ -399,7 +399,7 @@ export default function SlidingAuthPortal() {
 
   return (
     <div
-      className="relative w-screen h-screen overflow-hidden bg-slate-950"
+      className="relative w-screen h-screen overflow-hidden bg-slate-100"
       style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
     >
 
@@ -418,27 +418,27 @@ export default function SlidingAuthPortal() {
           interactive={true}
         />
 
-        <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[1.5px] pointer-events-none" />
+        <div className="absolute inset-0 bg-slate-900/15 backdrop-blur-[1px] pointer-events-none" />
       </div>
 
       {/* Top Emergency Platform Header */}
       <header className="absolute top-4 left-4 right-4 z-20 flex items-center justify-between gap-2 pointer-events-none">
 
-        <div className="flex items-center gap-2.5 bg-slate-950/75 backdrop-blur-xl px-4 py-2 rounded-2xl shadow-xl border border-white/15 pointer-events-auto">
+        <div className="flex items-center gap-2.5 bg-white/92 backdrop-blur-xl px-4 py-2 rounded-2xl shadow-lg border border-slate-200/80 pointer-events-auto">
 
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 to-cyan-500 flex items-center justify-center text-slate-950 font-black text-base shadow-md shadow-cyan-500/20">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-600 to-cyan-600 flex items-center justify-center text-white font-black text-base shadow-md shadow-sky-600/20">
             R
           </div>
 
           <div>
             <h1
-              className="text-sm font-bold tracking-tight text-white leading-none"
+              className="text-sm font-bold tracking-tight text-slate-900 leading-none"
               style={{ fontFamily: "'Outfit', sans-serif" }}
             >
               RESILIO
             </h1>
 
-            <p className="text-[10px] font-semibold text-sky-300 tracking-wider uppercase mt-0.5">
+            <p className="text-[10px] font-semibold text-sky-700 tracking-wider uppercase mt-0.5">
               Predictive Flood Resilience
             </p>
           </div>
@@ -450,7 +450,7 @@ export default function SlidingAuthPortal() {
             type="button"
             onClick={handleLocateMe}
             disabled={locating}
-            className="flex items-center gap-1.5 bg-slate-950/75 hover:bg-slate-900/90 backdrop-blur-xl px-3.5 py-1.5 rounded-full shadow-lg border border-white/15 text-xs font-semibold text-sky-300 transition-colors disabled:opacity-60"
+            className="flex items-center gap-1.5 bg-white/92 hover:bg-white backdrop-blur-xl px-3.5 py-1.5 rounded-full shadow-md border border-slate-200/80 text-xs font-semibold text-sky-700 transition-colors disabled:opacity-60"
           >
             <LocateFixed
               className={`w-3.5 h-3.5 ${
@@ -463,9 +463,9 @@ export default function SlidingAuthPortal() {
             </span>
           </button>
 
-          <div className="hidden sm:flex items-center gap-2 bg-slate-950/75 backdrop-blur-xl px-3.5 py-1.5 rounded-full shadow-lg border border-white/15 text-xs font-medium text-slate-200">
+          <div className="hidden sm:flex items-center gap-2 bg-white/92 backdrop-blur-xl px-3.5 py-1.5 rounded-full shadow-md border border-slate-200/80 text-xs font-medium text-slate-700">
 
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
 
             {userLocation
               ? `Live GPS: ${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}`
@@ -476,9 +476,9 @@ export default function SlidingAuthPortal() {
 
       {/* Geolocation Error / Permission Guidance Banner */}
       {gpsStatusMsg && (
-        <div className="absolute top-16 left-4 right-4 z-20 max-w-md mx-auto bg-amber-950/90 border border-amber-400/40 text-amber-100 text-xs px-3.5 py-2 rounded-xl shadow-lg backdrop-blur-xl flex items-center gap-2">
+        <div className="absolute top-16 left-4 right-4 z-20 max-w-md mx-auto bg-amber-50/95 border border-amber-300 text-amber-950 text-xs px-3.5 py-2 rounded-xl shadow-lg backdrop-blur-xl flex items-center gap-2">
 
-          <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+          <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
 
           <span className="font-medium">
             {gpsStatusMsg}
@@ -486,36 +486,36 @@ export default function SlidingAuthPortal() {
         </div>
       )}
 
-      {/* Centered Dark-Frosted Glassmorphism Access Portal */}
+      {/* Centered Light-Frosted Glassmorphism Access Portal */}
       <main className="relative z-10 flex items-center justify-center h-full px-4 py-8 overflow-y-auto">
 
-        <div className="w-full max-w-md bg-slate-950/80 backdrop-blur-2xl rounded-3xl shadow-[0_24px_80px_rgba(2,6,23,0.65)] border border-white/15 p-6 sm:p-8 text-white transition-all duration-300">
+        <div className="w-full max-w-md bg-white/90 backdrop-blur-2xl rounded-3xl shadow-[0_24px_80px_rgba(15,23,42,0.18)] border border-white/80 p-6 sm:p-8 text-slate-900 transition-all duration-300">
 
           {/* Hero Header Inside Card */}
           <div className="mb-5 text-center space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold uppercase tracking-widest text-sky-300">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold uppercase tracking-widest text-sky-700">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               <span>RESILIO</span>
             </div>
             <h2
-              className="text-xl sm:text-2xl font-bold tracking-tight text-white"
+              className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900"
               style={{ fontFamily: "'Outfit', sans-serif" }}
             >
               Predictive Flood Resilience
             </h2>
-            <p className="text-xs text-slate-300/90">
+            <p className="text-xs text-slate-500">
               Real-time PostGIS hazard geofencing &amp; AI early warnings
             </p>
           </div>
 
           {/* Animated Sliding Pill Toggle */}
-          <div className="relative p-1 bg-white/10 rounded-2xl flex items-center mb-5 border border-white/10">
+          <div className="relative p-1 bg-slate-100 rounded-2xl flex items-center mb-5 border border-slate-200/80">
 
             <div
-              className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-xl shadow-lg transition-all duration-300 ease-out ${
+              className={`absolute top-1 bottom-1 w-[calc(50%-4px)] bg-white rounded-xl shadow-md transition-all duration-300 ease-out ${
                 activeTab === 'citizen'
-                  ? 'left-1 bg-gradient-to-r from-sky-500 to-cyan-400 shadow-cyan-500/25'
-                  : 'left-[calc(50%+2px)] bg-gradient-to-r from-emerald-500 to-teal-400 shadow-emerald-500/25'
+                  ? 'left-1'
+                  : 'left-[calc(50%+2px)]'
               }`}
             />
 
@@ -524,8 +524,8 @@ export default function SlidingAuthPortal() {
               onClick={() => setActiveTab('citizen')}
               className={`relative z-10 w-1/2 py-2 text-xs sm:text-sm font-bold tracking-tight rounded-xl transition-colors duration-200 flex items-center justify-center gap-2 ${
                 activeTab === 'citizen'
-                  ? 'text-slate-950'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'text-sky-700'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               <BellRing className="w-4 h-4" />
@@ -537,8 +537,8 @@ export default function SlidingAuthPortal() {
               onClick={() => setActiveTab('officials')}
               className={`relative z-10 w-1/2 py-2 text-xs sm:text-sm font-bold tracking-tight rounded-xl transition-colors duration-200 flex items-center justify-center gap-2 ${
                 activeTab === 'officials'
-                  ? 'text-slate-950'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'text-emerald-700'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               <Shield className="w-4 h-4" />
@@ -556,13 +556,13 @@ export default function SlidingAuthPortal() {
               {/* Zero-Login Action 1: Direct Emergency Helpline Call */}
               <a
                 href="tel:112"
-                className="w-full block bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white rounded-2xl p-3.5 shadow-lg shadow-rose-950/40 transition-all duration-200 border border-rose-400/30"
+                className="w-full block bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white rounded-2xl p-3.5 shadow-lg shadow-rose-500/20 transition-all duration-200 border border-rose-400/30"
               >
                 <div className="flex items-center justify-between gap-3">
 
                   <div className="flex items-center gap-3">
 
-                    <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur-md flex items-center justify-center flex-shrink-0">
+                    <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center flex-shrink-0">
                       <PhoneCall className="w-5 h-5 text-white animate-pulse" />
                     </div>
 
@@ -574,7 +574,7 @@ export default function SlidingAuthPortal() {
                         Call Emergency Helpline
                       </h3>
 
-                      <p className="text-[11px] text-rose-100/90">
+                      <p className="text-[11px] text-rose-100">
                         Immediate voice emergency rescue &amp; dispatch
                       </p>
                     </div>
@@ -588,30 +588,30 @@ export default function SlidingAuthPortal() {
               <button
                 type="button"
                 onClick={enterPublicPortal}
-                className="w-full py-2.5 px-4 bg-white/10 hover:bg-white/15 border border-white/15 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2"
+                className="w-full py-2.5 px-4 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2"
               >
-                <CloudRain className="w-4 h-4 text-sky-300" />
+                <CloudRain className="w-4 h-4 text-sky-600" />
 
                 <span>
                   View Live Weather &amp; Nearby Shelters
                 </span>
 
-                <ArrowRight className="w-4 h-4 text-slate-300" />
+                <ArrowRight className="w-4 h-4 text-sky-600" />
               </button>
 
               <div className="relative flex py-1.5 items-center">
-                <div className="flex-grow border-t border-white/15" />
+                <div className="flex-grow border-t border-slate-200" />
 
-                <span className="flex-shrink mx-3 text-[10px] font-bold text-slate-300 uppercase tracking-widest">
+                <span className="flex-shrink mx-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">
                   subscribe to zone alerts via OTP
                 </span>
 
-                <div className="flex-grow border-t border-white/15" />
+                <div className="flex-grow border-t border-slate-200" />
               </div>
 
               {citizenError && (
-                <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-400/40 text-rose-200 text-xs font-semibold flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-400" />
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0 text-red-600" />
                   <span>{citizenError}</span>
                 </div>
               )}
@@ -621,7 +621,7 @@ export default function SlidingAuthPortal() {
                 <form onSubmit={handleSendOtp} className="space-y-3">
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Mobile Number or Email
                     </label>
 
@@ -637,12 +637,12 @@ export default function SlidingAuthPortal() {
                           setCitizenContact(e.target.value)
                         }
                         placeholder="+91 98765 43210 or user@example.com"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-white/10 border border-white/15 rounded-xl text-sm font-medium text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-400 focus:border-transparent transition-all"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent transition-all"
                       />
                     </div>
 
-                    <p className="text-[11px] text-slate-300 mt-1.5 flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+                    <p className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-sky-600 flex-shrink-0" />
 
                       <span>
                         {userLocation
@@ -655,10 +655,10 @@ export default function SlidingAuthPortal() {
                   <button
                     type="submit"
                     disabled={citizenLoading}
-                    className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 disabled:opacity-60 text-slate-950 rounded-xl text-sm font-semibold shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2"
+                    className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 disabled:opacity-60 text-white rounded-xl text-sm font-semibold shadow-lg shadow-sky-600/20 transition-all flex items-center justify-center gap-2"
                   >
                     {citizenLoading ? (
-                      <span className="inline-block w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                      <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                     ) : (
                       <>
                         <span>Send Verification Code</span>
@@ -671,7 +671,7 @@ export default function SlidingAuthPortal() {
                 /* Step B: Verify OTP Form */
                 <form onSubmit={handleVerifyOtp} className="space-y-3">
 
-                  <div className="p-3 bg-white/10 border border-white/15 rounded-xl text-xs text-slate-100 flex items-center justify-between">
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900 flex items-center justify-between">
 
                     <div>
                       <p className="font-semibold">
@@ -686,14 +686,14 @@ export default function SlidingAuthPortal() {
                         setOtpCode('');
                         setCitizenError('');
                       }}
-                      className="text-sky-300 hover:text-sky-200 font-bold underline text-[11px]"
+                      className="text-sky-700 hover:text-sky-900 font-bold underline text-[11px]"
                     >
                       Change
                     </button>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Enter 6-Digit Code
                     </label>
 
@@ -716,7 +716,7 @@ export default function SlidingAuthPortal() {
                         placeholder="123456"
                         inputMode="numeric"
                         autoComplete="one-time-code"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-white/10 border border-white/15 rounded-xl text-sm font-mono tracking-widest text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-400 focus:border-transparent transition-all"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent transition-all"
                       />
                     </div>
                   </div>
@@ -724,10 +724,10 @@ export default function SlidingAuthPortal() {
                   <button
                     type="submit"
                     disabled={citizenLoading}
-                    className="w-full py-2.5 px-4 bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 disabled:opacity-60 text-slate-950 rounded-xl text-sm font-semibold shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
+                    className="w-full py-2.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white rounded-xl text-sm font-semibold shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-2"
                   >
                     {citizenLoading ? (
-                      <span className="inline-block w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                      <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                     ) : (
                       <>
                         <CheckCircle2 className="w-4 h-4" />
@@ -748,8 +748,8 @@ export default function SlidingAuthPortal() {
             <div className="space-y-3.5">
 
               {officialError && (
-                <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-400/40 text-rose-200 text-xs font-semibold flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-400" />
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0 text-red-600" />
                   <span>{officialError}</span>
                 </div>
               )}
@@ -764,14 +764,14 @@ export default function SlidingAuthPortal() {
                   className="space-y-3.5"
                 >
 
-                  <div className="p-3 bg-white/10 border border-white/10 rounded-xl text-xs text-slate-200">
-                    <p className="font-semibold text-white">
+                  <div className="p-3 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-700">
+                    <p className="font-semibold text-slate-900">
                       Restricted Command Center Access
                     </p>
 
-                    <p className="text-[11px] text-slate-300 mt-0.5">
+                    <p className="text-[11px] text-slate-600 mt-0.5">
                       Authorized Disaster Administrators (
-                      <span className="font-mono font-bold text-emerald-300">
+                      <span className="font-mono font-bold text-slate-900">
                         ADM-*
                       </span>
                       )
@@ -779,7 +779,7 @@ export default function SlidingAuthPortal() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Admin Badge Identifier
                     </label>
 
@@ -796,13 +796,13 @@ export default function SlidingAuthPortal() {
                         }
                         placeholder="e.g. ADM-1001"
                         autoComplete="username"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-white/10 border border-white/15 rounded-xl text-sm font-mono uppercase text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent transition-all"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono uppercase text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Password
                     </label>
 
@@ -819,7 +819,7 @@ export default function SlidingAuthPortal() {
                         }
                         placeholder="••••••••••••"
                         autoComplete="current-password"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-white/10 border border-white/15 rounded-xl text-sm text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent transition-all"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
                       />
                     </div>
                   </div>
@@ -827,10 +827,10 @@ export default function SlidingAuthPortal() {
                   <button
                     type="submit"
                     disabled={officialLoading}
-                    className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 disabled:opacity-60 text-slate-950 rounded-xl text-sm font-semibold shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2 mt-2"
+                    className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 disabled:opacity-60 text-white rounded-xl text-sm font-semibold shadow-lg shadow-sky-600/20 transition-all flex items-center justify-center gap-2 mt-2"
                   >
                     {officialLoading ? (
-                      <span className="inline-block w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                      <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                     ) : (
                       <>
                         <Shield className="w-4 h-4" />
@@ -849,14 +849,14 @@ export default function SlidingAuthPortal() {
                   className="space-y-3.5"
                 >
 
-                  <div className="p-3 bg-white/10 border border-white/15 rounded-xl text-xs text-slate-100 flex items-center justify-between gap-2">
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900 flex items-center justify-between gap-2">
 
                     <div>
                       <p className="font-semibold">
                         Verification code sent to registered contact.
                       </p>
 
-                      <p className="text-[11px] text-emerald-300 mt-0.5">
+                      <p className="text-[11px] text-sky-700 mt-0.5">
                         Administrator: {officialId.trim().toUpperCase()}
                       </p>
                     </div>
@@ -864,14 +864,14 @@ export default function SlidingAuthPortal() {
                     <button
                       type="button"
                       onClick={handleBackToOfficialCredentials}
-                      className="text-sky-300 hover:text-sky-200 font-bold underline text-[11px] flex-shrink-0"
+                      className="text-sky-700 hover:text-sky-900 font-bold underline text-[11px] flex-shrink-0"
                     >
                       Back
                     </button>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       MFA Verification Code
                     </label>
 
@@ -895,11 +895,11 @@ export default function SlidingAuthPortal() {
                         inputMode="numeric"
                         autoComplete="one-time-code"
                         autoFocus
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-white/10 border border-white/15 rounded-xl text-sm font-mono tracking-widest text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent transition-all"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
                       />
                     </div>
 
-                    <p className="text-[11px] text-slate-300 mt-1">
+                    <p className="text-[11px] text-slate-500 mt-1">
                       Enter the one-time code sent to the administrator&apos;s registered contact.
                     </p>
                   </div>
@@ -907,10 +907,10 @@ export default function SlidingAuthPortal() {
                   <button
                     type="submit"
                     disabled={officialLoading}
-                    className="w-full py-2.5 px-4 bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 disabled:opacity-60 text-slate-950 rounded-xl text-sm font-semibold shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 mt-2"
+                    className="w-full py-2.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white rounded-xl text-sm font-semibold shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-2 mt-2"
                   >
                     {officialLoading ? (
-                      <span className="inline-block w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                      <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                     ) : (
                       <>
                         <Shield className="w-4 h-4" />
